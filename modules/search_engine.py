@@ -4,6 +4,7 @@ WavesAI Search Engine Module
 Handles Wikipedia and DuckDuckGo web searches
 """
 
+import os
 import requests
 import re
 from html import unescape
@@ -20,6 +21,10 @@ class SearchEngine:
     def __init__(self):
         self.user_agent = 'WavesAI/1.0 (https://github.com/wavesai/wavesai)'
         self.browser_agent = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
+        try:
+            self.request_timeout = float(os.getenv('WAVESAI_SEARCH_TIMEOUT', '6'))
+        except Exception:
+            self.request_timeout = 6
         
         # Caching system (5 minute cache)
         self.cache = {}
@@ -32,7 +37,7 @@ class SearchEngine:
             search_url = "https://en.wikipedia.org/api/rest_v1/page/summary/" + query.replace(' ', '_')
             
             headers = {'User-Agent': self.user_agent}
-            response = requests.get(search_url, headers=headers, timeout=10)
+            response = requests.get(search_url, headers=headers, timeout=self.request_timeout)
             
             if response.status_code == 200:
                 data = response.json()
@@ -69,7 +74,7 @@ class SearchEngine:
                 'srlimit': 3
             }
             
-            search_response = requests.get(search_api_url, params=search_params, headers=headers, timeout=10)
+            search_response = requests.get(search_api_url, params=search_params, headers=headers, timeout=self.request_timeout)
             
             if search_response.status_code == 200:
                 search_data = search_response.json()
@@ -114,7 +119,7 @@ class SearchEngine:
         try:
             # Try DuckDuckGo Instant Answer API first
             api_url = f"https://api.duckduckgo.com/?q={query}&format=json&no_html=1&skip_disambig=1&t=wavesai"
-            api_response = requests.get(api_url, timeout=10)
+            api_response = requests.get(api_url, timeout=self.request_timeout)
             api_data = api_response.json()
             
             result_parts = []
@@ -201,7 +206,7 @@ Would you like me to help you with any of these alternatives?"""
                 return cached
             
             url = f"https://news.google.com/rss/search?q={query}&hl={language}&gl=IN&ceid=IN:en"
-            response = requests.get(url, headers={'User-Agent': self.browser_agent}, timeout=10)
+            response = requests.get(url, headers={'User-Agent': self.browser_agent}, timeout=self.request_timeout)
             
             root = ET.fromstring(response.content)
             articles = []
@@ -240,7 +245,7 @@ Would you like me to help you with any of these alternatives?"""
             
             url = f"https://www.reddit.com/r/{subreddit}/hot.json?limit=10"
             headers = {'User-Agent': self.browser_agent}
-            response = requests.get(url, headers=headers, timeout=10)
+            response = requests.get(url, headers=headers, timeout=self.request_timeout)
             
             data = response.json()
             articles = []
@@ -275,13 +280,13 @@ Would you like me to help you with any of these alternatives?"""
             
             # Get top story IDs
             url = "https://hacker-news.firebaseio.com/v0/topstories.json"
-            response = requests.get(url, timeout=10)
+            response = requests.get(url, timeout=self.request_timeout)
             story_ids = response.json()[:10]
             
             articles = []
             for story_id in story_ids:
                 story_url = f"https://hacker-news.firebaseio.com/v0/item/{story_id}.json"
-                story_response = requests.get(story_url, timeout=5)
+                story_response = requests.get(story_url, timeout=min(5, self.request_timeout))
                 story = story_response.json()
                 
                 if story:

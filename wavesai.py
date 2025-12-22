@@ -68,10 +68,6 @@ except ImportError:
 from modules.search_engine import SearchEngine
 from modules.system_monitor import SystemMonitor
 from modules.command_handler import CommandHandler
-try:
-    from modules.echo_cancellation import WavesAIEchoCancellation
-except Exception:
-    WavesAIEchoCancellation = None
 
 # Configuration - Load from config file
 def load_config():
@@ -112,6 +108,7 @@ class WavesAI:
         self.setup_directories()
         self.init_database()
         self.llm = None
+        self._llm_lock = threading.Lock()
         self.conversation_history = []
         self.sudo_password = None  # Store sudo password temporarily
         self.pending_dangerous_command = None  # Store dangerous command awaiting confirmation
@@ -494,7 +491,7 @@ class WavesAI:
         """Initialize voice assistant components"""
         # Get custom threshold from environment or use defaults based on testing
         # Your mic shows avg 560, max 12069, so we need higher threshold
-        energy_threshold = int(os.getenv('WAVESAI_ENERGY_THRESHOLD', '1200'))
+        energy_threshold = int(os.getenv('WAVESAI_ENERGY_THRESHOLD', '500'))
         
         self.voice_config = {
             'sample_rate': 44100,  # Your device's native rate
@@ -504,6 +501,7 @@ class WavesAI:
             'vad_mode': 3,  # Most aggressive VAD
             'silence_threshold': 0.8,  # seconds of silence to stop recording
             'energy_threshold': energy_threshold,  # Higher threshold for your mic
+            'mic_gain': float(os.getenv('WAVESAI_MIC_GAIN', '2.5')),
             'silence_energy_ratio': 0.3,  # Silence is 30% of speech energy  
             'min_speech_duration': 0.3,  # Minimum speech duration in seconds
             'max_recording_duration': 20,  # Maximum recording duration
@@ -523,7 +521,7 @@ class WavesAI:
             'enable_stop_commands': os.getenv('WAVESAI_ENABLE_STOP_COMMANDS', 'true').lower() == 'true',
             'stop_words': ['stop', 'quiet', 'pause', 'silence', 'shut up', 'enough'],
             'fast_interrupt_enabled': os.getenv('WAVESAI_FAST_INTERRUPT', 'true').lower() == 'true',
-            'fast_interrupt_rms': float(os.getenv('WAVESAI_FAST_INTERRUPT_RMS', '0.02')),
+            'fast_interrupt_rms': float(os.getenv('WAVESAI_FAST_INTERRUPT_RMS', '0.012')),
             'simple_interrupt': os.getenv('WAVESAI_SIMPLE_INTERRUPT', 'true').lower() == 'true',
             'simple_intr_frames': int(os.getenv('WAVESAI_SIMPLE_INTR_FRAMES', '2')),
             'intr_baseline_mult': float(os.getenv('WAVESAI_INTR_BASELINE_MULT', '1.25')),
@@ -551,17 +549,15 @@ class WavesAI:
         # Legacy compatibility
         self.is_speaking = False
         self.stop_listening = False
-        if WavesAIEchoCancellation is not None and not hasattr(self, 'echo_cancel'):
-            try:
-                self.echo_cancel = WavesAIEchoCancellation(method=os.getenv('WAVESAI_ECHO_METHOD', 'smart'))
-            except Exception:
-                pass
-        # Cooperative cancellation state
         if not hasattr(self, '_processing_abort_event'):
             self._processing_abort_event = threading.Event()
         # Generation-based cancellation (monotonic counter)
         if not hasattr(self, '_processing_generation'):
             self._processing_generation = 0
+        if not hasattr(self, '_processing_state_lock'):
+            self._processing_state_lock = threading.Lock()
+        if not hasattr(self, '_processing_worker_count'):
+            self._processing_worker_count = 0
         
     def get_detailed_system_info(self) -> str:
         """Get detailed system information for monitoring"""
@@ -743,7 +739,7 @@ class WavesAI:
         # Initialize voice config if not exists
         if not hasattr(self, 'voice_config'):
             self.init_voice_components()
-            
+        
         # Check if noise reduction is enabled (now enabled by default for smart cancellation)
         if nr is None or (not self.voice_config.get('enable_noise_reduction') and 
                          not self.voice_config.get('smart_noise_cancellation', True)):
@@ -938,13 +934,6 @@ class WavesAI:
                     eff_thr = threshold
                 frames_needed = int(self.voice_config.get('simple_intr_frames', 3))
                 self._fast_intr_count = getattr(self, '_fast_intr_count', 0)
-                # Use echo canceller gating when available and not in simple mode
-                allow = True
-                if hasattr(self, 'echo_cancel') and not self.voice_config.get('simple_interrupt', True):
-                    try:
-                        allow = bool(self.echo_cancel.should_allow_interrupt(x_raw))
-                    except Exception:
-                        allow = False
                 # Bypass canceller if user's RMS is very strong
                 try:
                     bypass_mult = float(self.voice_config.get('intr_bypass_mult', 1.8))
@@ -952,7 +941,7 @@ class WavesAI:
                 except Exception:
                     bypass_mult, abs_high = 1.8, 0.06
                 bypass = (rms >= eff_thr * bypass_mult) or (rms >= abs_high)
-                if (allow and rms >= eff_thr) or bypass:
+                if (rms >= eff_thr) or bypass:
                     self._fast_intr_count += 1
                 else:
                     self._fast_intr_count = 0
@@ -1010,26 +999,16 @@ class WavesAI:
                                 eff_thr = max(thr, baseline_mult * float(fast_floor) + abs_margin)
                             except Exception:
                                 eff_thr = thr
-                            # Apply echo canceller gating when available and not in simple mode
-                            allow = True
-                            if hasattr(self, 'echo_cancel') and not self.voice_config.get('simple_interrupt', True):
-                                try:
-                                    allow = bool(self.echo_cancel.should_allow_interrupt(audio_raw))
-                                except Exception:
-                                    allow = False
-                            try:
-                                bypass_mult = float(self.voice_config.get('intr_bypass_mult', 1.8))
-                                abs_high = float(self.voice_config.get('intr_abs_high', 0.06))
-                            except Exception:
-                                bypass_mult, abs_high = 1.8, 0.06
-                            bypass = (rms >= eff_thr * bypass_mult) or (rms >= abs_high)
-                            if (allow and rms >= eff_thr) or bypass:
-                                local_count += 1
+                            # Require only 1 frame during processing for fastest cancellation
+                            frames_needed = 1
+                            self._proc_intr_count = getattr(self, '_proc_intr_count', 0)
+                            if rms >= eff_thr:
+                                self._proc_intr_count += 1
                             else:
-                                local_count = 0
-                            if local_count >= frames_needed:
+                                self._proc_intr_count = 0
+                            if self._proc_intr_count >= frames_needed:
+                                self._proc_intr_count = 0
                                 self.request_interrupt()
-                                break
                         except Exception:
                             break
                     try:
@@ -1102,7 +1081,7 @@ class WavesAI:
         started_speaking = False
         guard_ms = int(os.getenv('WAVESAI_INTERRUPT_GUARD_MS', '200'))
         try:
-            if self.voice_config.get('simple_interrupt', True) or hasattr(self, 'echo_cancel'):
+            if self.voice_config.get('simple_interrupt', True):
                 guard_ms = 0
         except Exception:
             pass
@@ -1121,7 +1100,10 @@ class WavesAI:
                     if speed != 1.0:
                         cmd.extend(["--length_scale", str(1.0/speed)])
                     
-                    subprocess.run(cmd + ["--text", text], check=True, capture_output=True)
+                    try:
+                        subprocess.run(cmd, input=text, text=True, check=True, capture_output=True)
+                    except TypeError:
+                        subprocess.run(cmd, input=text.encode("utf-8"), check=True, capture_output=True)
                     try:
                         with wave.open(out, 'rb') as wf:
                             n_channels = wf.getnchannels()
@@ -1132,11 +1114,6 @@ class WavesAI:
                             audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
                             if n_channels and n_channels > 1:
                                 audio = audio.reshape(-1, n_channels).mean(axis=1)
-                            if hasattr(self, 'echo_cancel'):
-                                try:
-                                    self.echo_cancel.on_tts_start(audio)
-                                except Exception:
-                                    pass
                     except Exception:
                         pass
                     
@@ -1197,11 +1174,6 @@ class WavesAI:
                                 audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
                                 if n_channels and n_channels > 1:
                                     audio = audio.reshape(-1, n_channels).mean(axis=1)
-                                if hasattr(self, 'echo_cancel'):
-                                    try:
-                                        self.echo_cancel.on_tts_start(audio)
-                                    except Exception:
-                                        pass
                         except Exception:
                             pass
                         guard_s = guard_ms / 1000.0
@@ -1252,11 +1224,6 @@ class WavesAI:
             # Always stop speaking state to resume listening
             if started_speaking:
                 self._stop_fast_interrupt_listener()
-                try:
-                    if hasattr(self, 'echo_cancel'):
-                        self.echo_cancel.on_tts_stop()
-                except Exception:
-                    pass
                 self.stop_speaking()
             try:
                 self._tts_guard_until = 0
@@ -1293,9 +1260,10 @@ class WavesAI:
         config = {
             'sample_rate': 16000,  # Start with 16kHz like your prototype
             'channels': 1,
-            'vad_threshold': 0.015,  # From your prototype
-            'silence_duration': 1.5,
-            'min_recording_duration': 0.5,
+            'vad_threshold': float(os.getenv('WAVESAI_VAD_THRESHOLD', '0.006')),
+            'silence_duration': float(os.getenv('WAVESAI_SILENCE_DURATION', '1.2')),
+            'min_recording_duration': float(os.getenv('WAVESAI_MIN_RECORDING_DURATION', '0.3')),
+            'blocksize_s': float(os.getenv('WAVESAI_BLOCKSIZE_S', '0.05')),
             'whisper_model': 'base'
         }
         
@@ -1418,14 +1386,21 @@ class WavesAI:
                 self.noise_floor = None
                 self.calibration_samples = []
                 self.is_calibrated = False
+                self.calib_max_rms = float(os.getenv('WAVESAI_CALIB_MAX_RMS', '0.03'))
+                self.calib_samples_needed = int(os.getenv('WAVESAI_CALIB_SAMPLES', '20'))
                 
             def calibrate(self, audio_chunk):
-                if len(self.calibration_samples) < 10:
-                    rms = np.sqrt(np.mean(audio_chunk.flatten()**2))
-                    if not np.isnan(rms):
-                        self.calibration_samples.append(rms)
-                elif not self.is_calibrated:
-                    self.noise_floor = np.mean(self.calibration_samples) * 1.5
+                if self.is_calibrated:
+                    return
+                rms = np.sqrt(np.mean(audio_chunk.flatten()**2))
+                if np.isnan(rms):
+                    return
+                # Only learn from near-silence. This avoids calibrating while the user is already speaking.
+                if rms <= self.calib_max_rms:
+                    self.calibration_samples.append(rms)
+                if len(self.calibration_samples) >= self.calib_samples_needed:
+                    mult = float(os.getenv('WAVESAI_NOISE_FLOOR_MULT', '1.15'))
+                    self.noise_floor = float(np.mean(self.calibration_samples)) * mult
                     self.is_calibrated = True
                     print(f"\033[1;32m[Calibrated]\033[0m Noise floor: {self.noise_floor:.4f}")
             
@@ -1456,6 +1431,12 @@ class WavesAI:
                         x_raw = indata[:, 0] if indata.ndim > 1 else indata
                         x_raw = x_raw.astype(np.float32)
                         x_raw = np.nan_to_num(x_raw, nan=0.0, posinf=0.0, neginf=0.0)
+                        try:
+                            g = float(self.voice_config.get('mic_gain', 1.0))
+                            if g and g != 1.0:
+                                x_raw = np.clip(x_raw * g, -1.0, 1.0)
+                        except Exception:
+                            pass
                         x = x_raw.copy()
                         if hasattr(self, 'apply_noise_reduction') and (
                             self.voice_config.get('enable_noise_reduction') or self.voice_config.get('smart_noise_cancellation', True)
@@ -1474,13 +1455,7 @@ class WavesAI:
                         # Require only 1 frame during processing for fastest cancellation
                         frames_needed = 1
                         self._proc_intr_count = getattr(self, '_proc_intr_count', 0)
-                        allow = True
-                        if hasattr(self, 'echo_cancel') and not self.voice_config.get('simple_interrupt', True):
-                            try:
-                                allow = bool(self.echo_cancel.should_allow_interrupt(x_raw))
-                            except Exception:
-                                allow = False
-                        if allow and rms >= eff_thr:
+                        if rms >= eff_thr:
                             self._proc_intr_count += 1
                         else:
                             self._proc_intr_count = 0
@@ -1502,6 +1477,12 @@ class WavesAI:
                     try:
                         x_raw = x_raw.astype(np.float32)
                         x_raw = np.nan_to_num(x_raw, nan=0.0, posinf=0.0, neginf=0.0)
+                        try:
+                            g = float(self.voice_config.get('mic_gain', 1.0))
+                            if g and g != 1.0:
+                                x_raw = np.clip(x_raw * g, -1.0, 1.0)
+                        except Exception:
+                            pass
                     except Exception:
                         pass
                     # Copy for NR (keep raw for echo canceller)
@@ -1513,42 +1494,8 @@ class WavesAI:
                             x = self.apply_noise_reduction(x, config['sample_rate'])
                     except Exception:
                         pass
-                    # Prefer echo cancellation gating when available and not in simple mode
-                    if hasattr(self, 'echo_cancel') and not self.voice_config.get('simple_interrupt', True):
-                        try:
-                            method = getattr(self.echo_cancel, 'method', 'smart')
-                            thr = float(self.voice_config.get('fast_interrupt_rms', 0.02))
-                            rms_raw = float(np.sqrt(np.mean(np.square(x_raw.astype(np.float32))))) if x_raw.size > 0 else 0.0
-                            rms_nr = float(np.sqrt(np.mean(np.square(x.astype(np.float32))))) if x.size > 0 else 0.0
-                            rms = max(rms_raw, rms_nr)
-                            baseline = vad.noise_floor if getattr(vad, 'is_calibrated', False) and vad.is_calibrated else config['vad_threshold']
-                            # Use raw (pre-NR) for canceller correlation
-                            allow = self.echo_cancel.should_allow_interrupt(x_raw.astype(np.float32))
-                            baseline_mult = float(self.voice_config.get('intr_baseline_mult', 1.25))
-                            abs_margin = float(self.voice_config.get('intr_abs_margin', 0.005))
-                            eff_thr = max(thr, baseline_mult * float(baseline) + abs_margin)
-                            # Require only 1 frame while speaking for maximum responsiveness
-                            frames_needed = 1
-                            # Bypass canceller on strong speech
-                            try:
-                                bypass_mult = float(self.voice_config.get('intr_bypass_mult', 1.8))
-                                abs_high = float(self.voice_config.get('intr_abs_high', 0.06))
-                            except Exception:
-                                bypass_mult, abs_high = 1.8, 0.06
-                            bypass = (rms >= eff_thr * bypass_mult) or (rms >= abs_high)
-                            self._simple_intr_count = getattr(self, '_simple_intr_count', 0)
-                            if method == 'smart' and ((allow and rms >= eff_thr) or bypass):
-                                self._simple_intr_count += 1
-                            else:
-                                self._simple_intr_count = 0
-                            if self._simple_intr_count >= frames_needed:
-                                self._simple_intr_count = 0
-                                self.request_interrupt()
-                        except Exception:
-                            # If canceller fails, optionally allow RMS fallback only if fast interrupt is enabled
-                            pass
-                    # Fallback: RMS threshold only if enabled and no smart canceller
-                    if self.voice_config.get('fast_interrupt_enabled', True) and (not hasattr(self, 'echo_cancel') or self.voice_config.get('simple_interrupt', True)):
+                    # RMS threshold based interrupt
+                    if self.voice_config.get('fast_interrupt_enabled', True):
                         thr = float(self.voice_config.get('fast_interrupt_rms', 0.02))
                         # Use raw energy to avoid NR attenuation
                         rms = float(np.sqrt(np.mean(np.square(x_raw)))) if x_raw.size > 0 else 0.0
@@ -1558,20 +1505,16 @@ class WavesAI:
                         except Exception:
                             baseline = config['vad_threshold']
                         eff_thr = max(thr, 2.0 * float(baseline))
-                        if self.voice_config.get('simple_interrupt', True):
-                            # Require only 1 frame while speaking
-                            frames_needed = 1
-                            self._simple_intr_count = getattr(self, '_simple_intr_count', 0)
-                            if rms >= eff_thr:
-                                self._simple_intr_count += 1
-                            else:
-                                self._simple_intr_count = 0
-                            if self._simple_intr_count >= frames_needed:
-                                self._simple_intr_count = 0
-                                self.request_interrupt()
+                        # Require only 1 frame while speaking
+                        frames_needed = 1
+                        self._simple_intr_count = getattr(self, '_simple_intr_count', 0)
+                        if rms >= eff_thr:
+                            self._simple_intr_count += 1
                         else:
-                            if rms >= eff_thr:
-                                self.request_interrupt()
+                            self._simple_intr_count = 0
+                        if self._simple_intr_count >= frames_needed:
+                            self._simple_intr_count = 0
+                            self.request_interrupt()
                     # Keep queuing audio even while speaking when echo canceller is active
                     # This allows immediate recording for next prompt
                     # (no return here)
@@ -1579,18 +1522,18 @@ class WavesAI:
                 # If anything goes wrong, fall back to normal behavior below
                 pass
 
-            # Skip audio input only if we lack smart echo cancellation
+            # Skip audio input during AI speech or post-speech delay
             if hasattr(self, 'should_ignore_audio') and self.should_ignore_audio():
-                if not (hasattr(self, 'echo_cancel') and not self.voice_config.get('simple_interrupt', True)):
-                    return  # Don't queue audio during AI speech or post-speech delay
+                return  # Don't queue audio during AI speech or post-speech delay
                 
-            # Clean mic input using echo cancellation when available
             src = indata
             try:
-                if hasattr(self, 'echo_cancel') and not self.voice_config.get('simple_interrupt', True):
-                    src = self.echo_cancel.process_microphone_input(src.astype(np.float32))
+                g = float(self.voice_config.get('mic_gain', 1.0))
+                if g and g != 1.0:
+                    src = src.astype(np.float32, copy=False)
+                    src = np.clip(src * g, -1.0, 1.0)
             except Exception:
-                src = indata
+                pass
             
             if not vad.is_calibrated:
                 vad.calibrate(src)
@@ -1603,7 +1546,7 @@ class WavesAI:
             samplerate=sample_rate,
             channels=config['channels'],
             callback=audio_callback,
-            blocksize=int(sample_rate * 0.1)
+            blocksize=int(sample_rate * float(config.get('blocksize_s', 0.1)))
         )
         stream.start()
         self._voice_mode_stream_active = True
@@ -1613,7 +1556,187 @@ class WavesAI:
         time.sleep(1.5)
         
         print("\033[1;32m[Ready]\033[0m Voice assistant active! Say 'exit' to quit.\n")
-        
+
+        def _inc_processing():
+            try:
+                if not hasattr(self, '_processing_state_lock'):
+                    self._processing_state_lock = threading.Lock()
+                if not hasattr(self, '_processing_worker_count'):
+                    self._processing_worker_count = 0
+                with self._processing_state_lock:
+                    self._processing_worker_count += 1
+                    try:
+                        self.conversation_state['is_processing'] = True
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+
+        def _dec_processing():
+            try:
+                if not hasattr(self, '_processing_state_lock'):
+                    return
+                with self._processing_state_lock:
+                    self._processing_worker_count = max(0, int(getattr(self, '_processing_worker_count', 0)) - 1)
+                    if self._processing_worker_count == 0:
+                        try:
+                            self.conversation_state['is_processing'] = False
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+        def _process_recording(audio_data: np.ndarray, sample_rate: int, gen: int):
+            _inc_processing()
+            tmp_path = None
+            try:
+                if self.is_canceled(gen) or self.check_interrupt() or self.stop_listening:
+                    return
+
+                if (
+                    hasattr(self, 'smart_noise_cancellation')
+                    and (
+                        self.voice_config.get('enable_noise_reduction')
+                        or self.voice_config.get('smart_noise_cancellation')
+                    )
+                ):
+                    try:
+                        print(" \033[1;33m[🔇 Noise Reduction]\033[0m", end='', flush=True)
+                        nr_timeout_s = float(os.getenv('WAVESAI_NOISE_REDUCTION_TIMEOUT', '1.5'))
+                        nr_result = {'audio': audio_data}
+                        nr_error = {'err': None}
+
+                        def _nr_worker():
+                            try:
+                                nr_result['audio'] = self.smart_noise_cancellation(audio_data, sample_rate, speech_detected=True)
+                            except Exception as e:
+                                nr_error['err'] = e
+
+                        t = threading.Thread(target=_nr_worker, daemon=True)
+                        t.start()
+                        t.join(timeout=max(0.0, nr_timeout_s))
+                        if t.is_alive():
+                            print(" \033[1;31m[Noise reduction timed out]\033[0m", end='', flush=True)
+                        elif nr_error['err'] is not None:
+                            print(f" \033[1;31m[Noise reduction failed: {nr_error['err']}]\033[0m", end='', flush=True)
+                        else:
+                            audio_data = nr_result['audio']
+                    except Exception as e:
+                        print(f" \033[1;31m[Noise reduction failed: {e}]\033[0m", end='', flush=True)
+
+                if self.is_canceled(gen) or self.check_interrupt() or self.stop_listening:
+                    return
+
+                with tempfile.NamedTemporaryFile(suffix='.wav', delete=False) as tmp_file:
+                    max_val = np.max(np.abs(audio_data))
+                    if max_val > 0:
+                        audio_normalized = audio_data / max_val
+                    else:
+                        audio_normalized = audio_data
+                    audio_int16 = np.int16(audio_normalized * 32767)
+                    with wave.open(tmp_file.name, 'wb') as wf:
+                        wf.setnchannels(config['channels'])
+                        wf.setsampwidth(2)
+                        wf.setframerate(sample_rate)
+                        wf.writeframes(audio_int16.tobytes())
+                    tmp_path = tmp_file.name
+
+                print("\033[1;36m[Transcribing]\033[0m", end='', flush=True)
+                if self.is_canceled(gen) or self.check_interrupt() or self.stop_listening:
+                    return
+
+                try:
+                    segments, _ = whisper_model.transcribe(
+                        tmp_path,
+                        beam_size=5,
+                        language="en",
+                        vad_filter=True,
+                        condition_on_previous_text=False
+                    )
+                    text_parts = []
+                    for s in segments:
+                        if self.is_canceled(gen) or self.check_interrupt() or self.stop_listening:
+                            break
+                        try:
+                            text_parts.append(s.text)
+                        except Exception:
+                            pass
+                    text = " ".join(text_parts).strip()
+                except Exception as e:
+                    print(f" ✗ {e}")
+                    return
+                finally:
+                    try:
+                        if tmp_path and os.path.exists(tmp_path):
+                            os.unlink(tmp_path)
+                    except Exception:
+                        pass
+
+                if self.is_canceled(gen) or self.check_interrupt() or self.stop_listening:
+                    return
+
+                if not text:
+                    print(" (no speech)")
+                    return
+
+                print(" ✓")
+                print(f"\n\033[1;36m[You]\033[0m {text}")
+
+                if hasattr(self, 'detect_stop_command') and self.detect_stop_command(text):
+                    if self.conversation_state.get('is_speaking', False):
+                        print("\033[1;33m[🛑 Stopping AI speech...]\033[0m")
+                        self.request_interrupt()
+                        return
+                    print("\033[1;35m[WavesAI]\033[0m I'll be quiet now.")
+                    return
+
+                if text.lower() in ['exit', 'quit', 'goodbye', 'bye']:
+                    print("\033[1;35m[WavesAI]\033[0m Goodbye!")
+                    self.stop_listening = True
+                    return
+
+                if hasattr(self, 'should_ignore_audio') and self.should_ignore_audio():
+                    print(" \033[1;33m[🔇 Echo prevention - ignoring]\033[0m")
+                    return
+
+                if self.is_canceled(gen) or self.check_interrupt() or self.stop_listening:
+                    return
+
+                try:
+                    acquired = False
+                    while not acquired:
+                        if self.is_canceled(gen) or self.check_interrupt() or self.stop_listening:
+                            return
+                        try:
+                            acquired = self._llm_lock.acquire(timeout=0.1)
+                        except TypeError:
+                            # Very old Python fallback
+                            acquired = self._llm_lock.acquire(False)
+                        except Exception:
+                            acquired = False
+                        if not acquired:
+                            time.sleep(0.02)
+                    try:
+                        if self.is_canceled(gen) or self.check_interrupt() or self.stop_listening:
+                            return
+                        response = self.generate_response(text, generation=gen)
+                    finally:
+                        try:
+                            self._llm_lock.release()
+                        except Exception:
+                            pass
+                except Exception as e:
+                    response = f"I encountered an error: {str(e)[:100]}"
+
+                if self.is_canceled(gen) or self.check_interrupt() or self.stop_listening or not response:
+                    return
+
+                print(f"\033[1;35m[WavesAI]\033[0m {response}")
+                if hasattr(self, 'tts_speak_advanced') and not (self.is_canceled(gen) or self.check_interrupt() or self.stop_listening):
+                    self.tts_speak_advanced(response[:500])
+            finally:
+                _dec_processing()
+
         # Main loop (exact logic from your prototype)
         try:
             while not self.stop_listening:
@@ -1661,151 +1784,14 @@ class WavesAI:
                 
                 if not recording_buffer or self.stop_listening:
                     continue
-                
-                # Save and transcribe
+
                 audio_data = np.concatenate(recording_buffer, axis=0)
-                # Mark processing phase
-                try:
-                    self.conversation_state['is_processing'] = True
-                except Exception:
-                    pass
-                # Clear any prior interrupts for the new pipeline and snapshot generation
                 try:
                     self.clear_interrupts()
                 except Exception:
                     pass
                 gen = getattr(self, '_processing_generation', 0)
-                
-                # Apply smart noise cancellation before transcription
-                if self.is_canceled(gen):
-                    try:
-                        self.conversation_state['is_processing'] = False
-                    except Exception:
-                        pass
-                    continue
-                if hasattr(self, 'smart_noise_cancellation'):
-                    try:
-                        print(" \033[1;33m[🔇 Noise Reduction]\033[0m", end='', flush=True)
-                        audio_data = self.smart_noise_cancellation(audio_data, sample_rate, speech_detected=True)
-                    except Exception as e:
-                        print(f" \033[1;31m[Noise reduction failed: {e}]\033[0m", end='', flush=True)
-                
-                # Save to temp file
-                if self.is_canceled(gen):
-                    try:
-                        self.conversation_state['is_processing'] = False
-                    except Exception:
-                        pass
-                    continue
-                with tempfile.NamedTemporaryFile(suffix='.wav', delete=False) as tmp_file:
-                    # Normalize
-                    max_val = np.max(np.abs(audio_data))
-                    if max_val > 0:
-                        audio_normalized = audio_data / max_val
-                    else:
-                        audio_normalized = audio_data
-                    
-                    audio_int16 = np.int16(audio_normalized * 32767)
-                    
-                    with wave.open(tmp_file.name, 'wb') as wf:
-                        wf.setnchannels(config['channels'])
-                        wf.setsampwidth(2)
-                        wf.setframerate(sample_rate)
-                        wf.writeframes(audio_int16.tobytes())
-                    
-                    tmp_path = tmp_file.name
-                
-                # Transcribe
-                print("\033[1;36m[Transcribing]\033[0m", end='', flush=True)
-                if self.is_canceled(gen):
-                    try:
-                        self.conversation_state['is_processing'] = False
-                    except Exception:
-                        pass
-                    continue
-                try:
-                    segments, _ = whisper_model.transcribe(
-                        tmp_path,
-                        beam_size=5,
-                        language="en",
-                        vad_filter=True,
-                        condition_on_previous_text=False
-                    )
-                    # Incremental transcription with cooperative cancel
-                    text_parts = []
-                    for s in segments:
-                        if self.is_canceled(gen):
-                            break
-                        try:
-                            text_parts.append(s.text)
-                        except Exception:
-                            pass
-                    text = " ".join(text_parts).strip()
-                    os.unlink(tmp_path)
-                    
-                    if text:
-                        print(" ✓")
-                        print(f"\n\033[1;36m[You]\033[0m {text}")
-                        
-                        # Check for stop commands first
-                        if hasattr(self, 'detect_stop_command') and self.detect_stop_command(text):
-                            if self.conversation_state.get('is_speaking', False):
-                                print("\033[1;33m[🛑 Stopping AI speech...]\033[0m")
-                                self.request_interrupt()
-                                continue
-                            else:
-                                print("\033[1;35m[WavesAI]\033[0m I'll be quiet now.")
-                                continue
-                        
-                        # Check for exit commands  
-                        if text.lower() in ['exit', 'quit', 'goodbye', 'bye']:
-                            print("\033[1;35m[WavesAI]\033[0m Goodbye!")
-                            self.stop_listening = True
-                            break
-                        
-                        # Skip processing if we should ignore audio (echo prevention)
-                        if hasattr(self, 'should_ignore_audio') and self.should_ignore_audio():
-                            print(" \033[1;33m[🔇 Echo prevention - ignoring]\033[0m")
-                            continue
-                        
-                        # Process with AI
-                        if self.is_canceled(gen):
-                            try:
-                                self.conversation_state['is_processing'] = False
-                            except Exception:
-                                pass
-                            continue
-                        response = self.generate_response(text, generation=gen)
-                        if self.is_canceled(gen) or not response:
-                            try:
-                                self.conversation_state['is_processing'] = False
-                            except Exception:
-                                pass
-                            continue
-                        print(f"\033[1;35m[WavesAI]\033[0m {response}")
-                        
-                        # TTS if available (with echo prevention)
-                        if hasattr(self, 'tts_speak_advanced'):
-                            try:
-                                self.conversation_state['is_processing'] = False
-                            except Exception:
-                                pass
-                            self.tts_speak_advanced(response[:500])
-                    else:
-                        print(" (no speech)")
-                        try:
-                            self.conversation_state['is_processing'] = False
-                        except Exception:
-                            pass
-                        
-                except Exception as e:
-                    print(f" ✗ {e}")
-                    if os.path.exists(tmp_path):
-                        os.unlink(tmp_path)
-                    try:
-                        self.conversation_state['is_processing'] = False
-                    except Exception:
-                        pass
+                threading.Thread(target=_process_recording, args=(audio_data, sample_rate, gen), daemon=True).start()
                 
         except KeyboardInterrupt:
             print("\n\033[1;33m[Interrupted]\033[0m")
