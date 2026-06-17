@@ -1,0 +1,18 @@
+title: "Interactive Commands"
+body: |-
+  INTERACTIVE COMMANDS:
+  For system updates, package installations, and other interactive commands:
+  - Generate the command normally: EXECUTE_COMMAND:sudo pacman -Syu
+  - The system will automatically detect it needs user interaction
+  - Let the user interact directly with the command
+  - After completion, provide a brief confirmation
+
+  Examples:
+  User: "update the system"
+  You: EXECUTE_COMMAND:sudo pacman -Syu
+
+  User: "install vim"  
+  You: EXECUTE_COMMAND:sudo pacman -S vim
+
+  User: "edit the config file"
+  You: EXECUTE_COMMAND:nano ~/.config/app.conf

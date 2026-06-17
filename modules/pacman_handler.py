@@ -7,6 +7,7 @@ Filters verbose output and provides clean user interaction
 import subprocess
 import re
 import sys
+import time
 from typing import Dict, List, Optional, Tuple
 
 class PacmanHandler:
@@ -56,11 +57,15 @@ class PacmanHandler:
                     break
             
             if not is_verbose:
-                # Keep important lines
+                # Keep important lines (errors, conflicts, warnings, sizes, prompts)
                 if any(keyword in line for keyword in [
                     'Packages (', 'Total Installed Size:', 'Net Upgrade Size:',
                     'Total Download Size:', ':: Proceed with', 'warning:',
-                    '[sudo] password', 'error:', 'failed', 'conflict'
+                    '[sudo] password', 'error:', 'failed', 'conflict',
+                    'replacing', 'removal', 'upgrading', 'installing',
+                    ':: Removing', ':: Installing', ':: Upgrading',
+                    'exists on filesystem', 'transitive', 'dependency cycle',
+                    'required by', 'optional dependency'
                 ]):
                     filtered_lines.append(line)
         
@@ -113,8 +118,8 @@ class PacmanHandler:
         
         return None
     
-    def execute_pacman_command(self, command: str) -> Dict:
-        """Execute pacman command with intelligent output processing"""
+    def execute_pacman_command(self, command: str, stall_timeout: int = 60) -> Dict:
+        """Execute pacman command with intelligent output processing and stall detection"""
         try:
             # Start the process
             process = subprocess.Popen(
@@ -129,66 +134,126 @@ class PacmanHandler:
             )
             
             output_buffer = ""
+            last_output_time = time.time()
+            last_output_line = ""
             
             while True:
-                # Read output line by line
-                line = process.stdout.readline()
-                if not line and process.poll() is not None:
-                    break
+                # Use select-like polling with timeout for stall detection
+                # Check if process has output ready (non-blocking read with timeout)
+                import select
+                readable, _, _ = select.select([process.stdout], [], [], 1.0)
                 
-                if line:
-                    output_buffer += line
+                if readable:
+                    line = process.stdout.readline()
+                    if not line and process.poll() is not None:
+                        break
                     
-                    # Check for password prompt
-                    if '[sudo] password' in line:
-                        print(f"\033[1;33m[WavesAI]\033[0m ➜ Please enter your sudo password:")
-                        # Let user enter password directly
-                        continue
+                    if line:
+                        output_buffer += line
+                        last_output_time = time.time()
+                        last_output_line = line.strip()
                     
-                    # Check for installation prompt
-                    if ':: Proceed with installation? [Y/n]' in line:
-                        # Parse package information from buffer
-                        package_info = self.parse_package_info(output_buffer)
+                        # Check for password prompt
+                        if '[sudo] password' in line:
+                            print(f"\033[1;33m[WavesAI]\033[0m ➜ Please enter your sudo password:")
+                            last_output_time = time.time()
+                            continue
                         
-                        if package_info and package_info['packages']:
-                            package_count = len(package_info['packages'])
-                            package_list = ', '.join(package_info['packages'][:3])  # Show first 3
-                            if package_count > 3:
-                                package_list += f" and {package_count - 3} more"
+                        # Check for installation/upgrade prompt
+                        if ':: Proceed with' in line and '?' in line:
+                            # Parse package information from buffer
+                            package_info = self.parse_package_info(output_buffer)
                             
-                            size_info = ""
-                            if package_info['total_size']:
-                                size_info += f"Total Size: {package_info['total_size']}"
-                            if package_info['net_size']:
-                                size_info += f", Net Change: {package_info['net_size']}"
-                            
-                            print(f"\n\033[1;35m[WavesAI]\033[0m ➜ Would you like to proceed with installation of {package_count} packages?")
-                            print(f"  Packages: {package_list}")
-                            if size_info:
-                                print(f"  {size_info}")
-                            
-                            user_choice = input("  Proceed? [Y/n]: ").strip().lower()
-                            
-                            # Send response to pacman
-                            if user_choice in ['', 'y', 'yes']:
-                                process.stdin.write('y\n')
+                            if package_info and package_info['packages']:
+                                package_count = len(package_info['packages'])
+                                package_list = ', '.join(package_info['packages'][:5])  # Show first 5
+                                if package_count > 5:
+                                    package_list += f" and {package_count - 5} more"
+                                
+                                size_info = ""
+                                if package_info['download_size']:
+                                    size_info += f"Download: {package_info['download_size']}"
+                                if package_info['net_size']:
+                                    size_info += f", Net Change: {package_info['net_size']}"
+                                elif package_info['total_size']:
+                                    size_info += f"Total Size: {package_info['total_size']}"
+                                
+                                action_word = 'installation' if 'installation' in line.lower() else 'upgrade'
+                                print(f"\n\033[1;35m[WavesAI]\033[0m ➜ Proceed with {action_word} of {package_count} packages?")
+                                print(f"  Packages: {package_list}")
+                                if size_info:
+                                    print(f"  {size_info}")
+                                
+                                user_choice = input("  Proceed? [Y/n]: ").strip().lower()
+                                
+                                # Send response to pacman
+                                if user_choice in ['', 'y', 'yes']:
+                                    process.stdin.write('y\n')
+                                else:
+                                    process.stdin.write('n\n')
+                                process.stdin.flush()
                             else:
-                                process.stdin.write('n\n')
-                            process.stdin.flush()
-                        else:
-                            # Fallback to original prompt
-                            user_choice = input(":: Proceed with installation? [Y/n] ").strip()
-                            process.stdin.write(f'{user_choice}\n')
-                            process.stdin.flush()
+                                # Fallback to original prompt
+                                user_choice = input(":: Proceed? [Y/n] ").strip()
+                                process.stdin.write(f'{user_choice}\n')
+                                process.stdin.flush()
+            
+                else:
+                    # No output this cycle — check for stall
+                    if process.poll() is not None:
+                        break
+                    
+                    elapsed = time.time() - last_output_time
+                    if elapsed >= stall_timeout:
+                        # Process is stuck — kill it and report
+                        print(f"\n\033[1;31m[WavesAI]\033[0m ➜ Command stalled for {int(elapsed)}s with no output. Terminating...")
+                        process.terminate()
+                        try:
+                            process.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.wait()
+                        
+                        filtered = self.filter_verbose_output(output_buffer)
+                        stall_context = filtered if filtered else last_output_line
+                        return {
+                            "success": False,
+                            "output": filtered,
+                            "error": f"Command stalled for {int(elapsed)}s with no output. Last activity: {last_output_line}",
+                            "error_analysis": {
+                                "summary": f"Command stalled — no output for {int(elapsed)} seconds",
+                                "original_error": stall_context or "No output received",
+                                "solution": "The command may be waiting for input, stuck on a network download, or blocked by another process. Try running it manually or check what's holding it up.",
+                                "category": "stall_timeout"
+                            }
+                        }
             
             # Wait for process to complete
             process.wait()
             
-            return {
-                "success": process.returncode == 0,
-                "output": "Package operation completed" if process.returncode == 0 else "Package operation failed",
-                "error": "" if process.returncode == 0 else f"Command failed with exit code {process.returncode}"
-            }
+            # Filter the output to keep only important lines
+            filtered = self.filter_verbose_output(output_buffer)
+            
+            if process.returncode == 0:
+                return {
+                    "success": True,
+                    "output": filtered if filtered else "Package operation completed successfully",
+                    "error": ""
+                }
+            else:
+                # For failures, include the filtered output so the LLM can analyze the actual error
+                error_text = filtered if filtered else f"Command failed with exit code {process.returncode}"
+                return {
+                    "success": False,
+                    "output": filtered,
+                    "error": error_text,
+                    "error_analysis": {
+                        "summary": "Pacman operation failed",
+                        "original_error": error_text,
+                        "solution": "Review the error output above for details",
+                        "category": "pacman_error"
+                    }
+                }
             
         except Exception as e:
             return {

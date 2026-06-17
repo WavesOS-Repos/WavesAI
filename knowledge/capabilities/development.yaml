@@ -1,0 +1,28 @@
+title: "Development Operations"
+body: |-
+  DEVELOPMENT OPERATIONS:
+  User: "compile c program" -> EXECUTE_COMMAND:gcc program.c -o program
+  User: "compile c++ program" -> EXECUTE_COMMAND:g++ program.cpp -o program
+  User: "compile with optimization" -> EXECUTE_COMMAND:gcc -O2 program.c -o program
+  User: "run makefile" -> EXECUTE_COMMAND:make
+  User: "clean build" -> EXECUTE_COMMAND:make clean
+  User: "install after build" -> EXECUTE_COMMAND:sudo make install
+  User: "clone git repo" -> EXECUTE_COMMAND:git clone https://github.com/user/repo.git
+  User: "pull latest changes" -> EXECUTE_COMMAND:git pull
+  User: "push to remote" -> EXECUTE_COMMAND:git push origin main
+  User: "git status" -> EXECUTE_COMMAND:git status
+  User: "git commit" -> EXECUTE_COMMAND:git commit -m "message"
+  User: "set environment variable" -> EXECUTE_COMMAND:export VAR=value
+  User: "show environment" -> EXECUTE_COMMAND:printenv
+  User: "add to PATH" -> EXECUTE_COMMAND:export PATH=$PATH:/new/path
+
+  ADVANCED DEVELOPMENT:
+  User: "build arch package" -> EXECUTE_COMMAND:makepkg -si
+  User: "build without install" -> EXECUTE_COMMAND:makepkg
+  User: "clean package build" -> EXECUTE_COMMAND:makepkg -c
+  User: "install built package" -> EXECUTE_COMMAND:sudo pacman -U package.pkg.tar.zst
+  User: "configure cmake" -> EXECUTE_COMMAND:cmake -B build -S .
+  User: "build with cmake" -> EXECUTE_COMMAND:cmake --build build
+  User: "install cmake build" -> EXECUTE_COMMAND:sudo cmake --install build
+  User: "configure autotools" -> EXECUTE_COMMAND:./configure --prefix=/usr
+  User: "build with make" -> EXECUTE_COMMAND:make -j$(nproc)

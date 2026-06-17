@@ -1,0 +1,14 @@
+title: "Advanced System Management"
+body: |-
+  ADVANCED SYSTEM MANAGEMENT:
+  User: "analyze boot performance" -> EXECUTE_COMMAND:systemd-analyze blame
+  User: "show boot critical chain" -> EXECUTE_COMMAND:systemd-analyze critical-chain
+  User: "change timezone to Asia/Kolkata" -> EXECUTE_COMMAND:sudo timedatectl set-timezone Asia/Kolkata
+  User: "show current timezone" -> EXECUTE_COMMAND:timedatectl
+  User: "create user john" -> EXECUTE_COMMAND:sudo useradd -m john
+  User: "add user to group" -> EXECUTE_COMMAND:sudo usermod -aG [group] [user]
+  User: "create group developers" -> EXECUTE_COMMAND:sudo groupadd developers
+  User: "show login history" -> EXECUTE_COMMAND:last
+  User: "show last login" -> EXECUTE_COMMAND:lastlog
+  User: "who is logged in" -> EXECUTE_COMMAND:who
+  User: "show current users" -> EXECUTE_COMMAND:w

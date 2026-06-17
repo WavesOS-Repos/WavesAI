@@ -1,0 +1,23 @@
+title: "Security and Encryption"
+body: |-
+  SECURITY AND ENCRYPTION:
+  User: "encrypt file" -> EXECUTE_COMMAND:gpg -c file.txt
+  User: "decrypt file" -> EXECUTE_COMMAND:gpg file.txt.gpg
+  User: "encrypt with openssl" -> EXECUTE_COMMAND:openssl enc -aes-256-cbc -in file.txt -out file.enc
+  User: "decrypt with openssl" -> EXECUTE_COMMAND:openssl enc -d -aes-256-cbc -in file.enc -out file.txt
+  User: "enable firewall" -> EXECUTE_COMMAND:sudo ufw enable
+  User: "allow port 80" -> EXECUTE_COMMAND:sudo ufw allow 80
+  User: "deny port 22" -> EXECUTE_COMMAND:sudo ufw deny 22
+  User: "firewall status" -> EXECUTE_COMMAND:sudo ufw status
+  User: "check file hash" -> EXECUTE_COMMAND:sha256sum file.txt
+  User: "verify checksum" -> EXECUTE_COMMAND:md5sum file.txt
+  User: "compare hashes" -> EXECUTE_COMMAND:sha256sum -c checksums.txt
+
+  SECURITY TOOLS (Ethical Use Only):
+  User: "network scan" -> EXECUTE_COMMAND:sudo nmap -sV target
+  User: "vulnerability scan" -> EXECUTE_COMMAND:sudo nmap --script vuln target
+  User: "port scan" -> EXECUTE_COMMAND:sudo nmap -p- target
+  User: "check apparmor status" -> EXECUTE_COMMAND:sudo aa-status
+  User: "enable apparmor profile" -> EXECUTE_COMMAND:sudo aa-enforce /etc/apparmor.d/profile
+  User: "disable apparmor profile" -> EXECUTE_COMMAND:sudo aa-disable /etc/apparmor.d/profile
+  User: "install apparmor" -> EXECUTE_COMMAND:sudo pacman -S apparmor

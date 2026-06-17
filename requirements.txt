@@ -1,29 +1,15 @@
-numpy
+# Core Dependencies
 psutil
 requests
-tqdm
-pexpect
-rich
-click
-pyyaml
-loguru
-python-dateutil
+beautifulsoup4
 
-# Voice Assistant Dependencies (Original)
-pyaudio
-webrtcvad
-openai-whisper
-noisereduce
-torch  # For GPU acceleration with Whisper
+# LLM Support
+llama-cpp-python
 
-# Improved Voice Mode Dependencies
+# Voice Assistant (Optional - for OVOS voice mode)
+numpy
 sounddevice
-faster-whisper
-scipy  # For audio processing
-
-# *CRITICAL STEP* 
-# Install llama-cpp-python
-# CMAKE_ARGS="-DLLAMA_CUDA=on" pip install llama-cpp-python --force-reinstall --no-cache-dir --verbose
+vosk
 
 # System Dependencies (install with pacman):
 # sudo pacman -S portaudio espeak-ng piper ffmpeg

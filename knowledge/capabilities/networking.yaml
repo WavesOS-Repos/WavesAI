@@ -1,0 +1,31 @@
+title: "Advanced Networking"
+body: |-
+  ADVANCED NETWORKING:
+  User: "what is my ip" / "my ip address" / "show my ip" -> EXECUTE_COMMAND:curl -s ifconfig.me
+  User: "my private ip" / "local ip" / "private ip address" -> EXECUTE_COMMAND:hostname -I | awk '{print $1}'
+  User: "my ipv4 address" / "private ipv4" -> EXECUTE_COMMAND:ip -4 addr show | grep inet | grep -v 127.0.0.1 | awk '{print $2}' | cut -d/ -f1
+  User: "my ipv6 address" / "private ipv6" -> EXECUTE_COMMAND:ip -6 addr show | grep inet6 | grep -v fe80 | awk '{print $2}' | cut -d/ -f1
+  User: "all ip addresses" -> EXECUTE_COMMAND:ip addr show
+  User: "network manager status" -> EXECUTE_COMMAND:nmcli device status
+  User: "show connections" -> EXECUTE_COMMAND:nmcli connection show
+  User: "connect to wifi" -> EXECUTE_COMMAND:nmcli device wifi connect SSID password PASSWORD
+  User: "disconnect wifi" -> EXECUTE_COMMAND:nmcli device disconnect wlan0
+  User: "trace route" -> EXECUTE_COMMAND:traceroute google.com
+  User: "advanced trace" -> EXECUTE_COMMAND:mtr google.com
+  User: "show routing table" -> EXECUTE_COMMAND:ip route show
+  User: "add route" -> EXECUTE_COMMAND:sudo ip route add 192.168.1.0/24 via 192.168.0.1
+  User: "capture packets" -> EXECUTE_COMMAND:sudo tcpdump -i eth0
+  User: "save packet capture" -> EXECUTE_COMMAND:sudo tcpdump -i eth0 -w capture.pcap
+  User: "sync time with ntp" -> EXECUTE_COMMAND:sudo timedatectl set-ntp true
+
+  ADVANCED NETWORKING (Second Section):
+  User: "configure openvpn" -> EXECUTE_COMMAND:sudo openvpn --config /path/to/config.ovpn
+  User: "start wireguard" -> EXECUTE_COMMAND:sudo wg-quick up wg0
+  User: "stop wireguard" -> EXECUTE_COMMAND:sudo wg-quick down wg0
+  User: "show wireguard status" -> EXECUTE_COMMAND:sudo wg show
+  User: "add iptables rule" -> EXECUTE_COMMAND:sudo iptables -A INPUT -p tcp --dport 80 -j ACCEPT
+  User: "list iptables rules" -> EXECUTE_COMMAND:sudo iptables -L -n -v
+  User: "save iptables" -> EXECUTE_COMMAND:sudo iptables-save > /etc/iptables/rules.v4
+  User: "setup NAT" -> EXECUTE_COMMAND:sudo iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE
+  User: "capture with tshark" -> EXECUTE_COMMAND:sudo tshark -i eth0
+  User: "save tshark capture" -> EXECUTE_COMMAND:sudo tshark -i eth0 -w capture.pcap

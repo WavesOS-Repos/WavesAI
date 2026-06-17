@@ -2,7 +2,7 @@
   "_comment": "WavesAI Configuration File",
   "_comment2": "Optimized for Intel i5 12th Gen + RTX 3050 8GB + 16GB RAM",
   "model": {
-    "path": "~/.wavesai/models/Llama-3.2-3B-Instruct-Q4_K_M.gguf",
+    "path": "~/.wavesai/models/Qwen2.5-3B-Instruct-Q4_K_M.gguf",
     "context_length": 8192,
     "gpu_layers": 33,
     "threads": 8,

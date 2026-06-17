@@ -1,0 +1,317 @@
+title: "Arch Linux Command Reference"
+body: |-
+  # CONFIRMATION-REQUIRED (DANGEROUS COMMANDS)
+
+  The following commands SHOULD require a 5-digit confirmation code before execution.
+  These commands can wipe disks, break boot, or cause irreversible data loss.
+
+  - `rm -rf /` - Catastrophic delete
+  - `rm -rf /*` - Catastrophic delete
+  - `rm -rf /home/*` - Destructive delete
+  - `dd if=/dev/zero of=/dev/sdX bs=4M status=progress` - Wipe disk
+  - `mkfs.ext4 /dev/sdX` - Format disk/partition
+  - `fsck -f /dev/sdX` - Forced filesystem check (risky)
+  - `grub-install ...` - Bootloader install (boot-critical)
+  - `grub-mkconfig -o /boot/grub/grub.cfg` - Boot config (boot-critical)
+  - `mkinitcpio -P` - Regenerate initramfs (boot-critical)
+  - `sudo pacman -Rdd <package>` - Force remove (can break system)
+  - `sudo systemctl mask <service>` - Can disable core services
+
+  # SUDO BUT NOT DANGEROUS (NO CONFIRMATION)
+
+  Not all sudo commands are dangerous. These SHOULD NOT require a confirmation code.
+
+  - `sudo pacman -Syu` - System update
+  - `sudo pacman -S <package>` - Install packages
+  - `sudo pacman -R <package>` - Normal remove
+  - `sudo pacman -Sc` / `sudo pacman -Scc` - Cache cleanup
+  - `sudo journalctl -p 3 -xb` - View logs
+  - `sudo systemctl start <service>` - Start service
+  - `sudo systemctl stop <service>` - Stop service
+  - `sudo systemctl restart <service>` - Restart service
+  - `sudo systemctl enable <service>` - Enable service
+  - `sudo systemctl disable <service>` - Disable service
+
+  # PACMAN PACKAGE MANAGER
+  
+  ## Update & Upgrade
+  - `sudo pacman -Syu` - Update system
+  - `sudo pacman -Syyu` - Full refresh and update
+  - `sudo pacman -Syu --overwrite '*'` - Update overwriting conflicts
+  
+  ## Install Packages
+  - `sudo pacman -S <package>` - Install package
+  - `sudo pacman -S --needed <package>` - Install if not present
+  - `sudo pacman -Syu <package>` - Update and install
+  - `sudo pacman -S --asdeps <package>` - Install as dependency
+  - `sudo pacman -U <localpackage.tar.zst>` - Install from local file
+  
+  ## Remove Packages
+  - `sudo pacman -R <package>` - Remove package
+  - `sudo pacman -Rs <package>` - Remove with unneeded deps
+  - `sudo pacman -Rns <package>` - Remove with config files
+  - `sudo pacman -Rns $(pacman -Qdtq)` - Remove all orphans
+  
+  ## Query Packages
+  - `pacman -Q` - List installed packages
+  - `pacman -Qq` - List names only
+  - `pacman -Qe` - List explicitly installed
+  - `pacman -Qm` - List AUR packages
+  - `pacman -Qn` - List native packages
+  - `pacman -Qdt` - List orphan packages
+  - `pacman -Qdtq` - List orphans (names only)
+  - `pacman -Qs <keyword>` - Search installed
+  - `pacman -Ss <keyword>` - Search repositories
+  - `pacman -Si <package>` - Package info (repo)
+  - `pacman -Qi <package>` - Package info (installed)
+  - `pacman -Ql <package>` - List package files
+  - `pacman -Qo <file>` - Which package owns file
+  - `pacman -Sl` - List all repo packages
+  - `pacman -Slq` - List repo packages (names only)
+  
+  ## Cache & Database
+  - `sudo pacman -Sc` - Clean cache (keep recent)
+  - `sudo pacman -Scc` - Clean cache completely
+  - `sudo pacman -Fy` - Update file database
+  - `pacman -F <file>` - Find package by file
+  - `sudo pacman -D --asexplicit <package>` - Mark as explicit
+  - `sudo pacman -D --asdeps <package>` - Mark as dependency
+  
+  # AUR HELPERS
+  
+  ## Yay
+  - `yay -Syu` - Update system including AUR
+  - `yay -S <package>` - Install from AUR
+  - `yay -Ss <keyword>` - Search AUR
+  - `yay -Rns <package>` - Remove package
+  - `yay -Sc` - Clean cache
+  - `yay -Yc` - Clean unneeded deps
+  
+  ## Paru
+  - `paru -Syu` - Update system including AUR
+  - `paru -S <package>` - Install from AUR
+  
+  # SYSTEM INFORMATION
+  
+  - `uname -a` - All system info
+  - `uname -r` - Kernel version
+  - `lsb_release -a` - Distro info
+  - `cat /etc/os-release` - OS info
+  - `hostname` - Show hostname
+  - `hostnamectl` - Hostname control
+  - `uptime` - System uptime
+  - `whoami` - Current user
+  - `id` - User/group IDs
+  - `lscpu` - CPU info
+  - `lsmem` - Memory info
+  - `free -h` - Memory usage
+  - `df -h` - Disk usage
+  - `du -sh /` - Root directory size
+  - `du -sh ~/*` - Home directory sizes
+  - `lsblk` - Block devices
+  - `fdisk -l` - Disk partitions
+  - `lspci` - PCI devices
+  - `lsusb` - USB devices
+  - `lsmod` - Loaded modules
+  - `inxi -Fxxxz` - Full system info
+  - `neofetch` - System info with logo
+  - `screenfetch` - System info with logo
+  - `hwinfo --short` - Hardware info
+  - `cat /proc/cpuinfo` - CPU details
+  - `cat /proc/meminfo` - Memory details
+  - `journalctl -b -p err` - Boot errors
+  - `systemctl --failed` - Failed services
+  
+  # FILE & DIRECTORY OPERATIONS
+  
+  ## Listing
+  - `ls` - List files
+  - `ls -la` - List with details and hidden
+  - `ls -lah` - List with human-readable sizes
+  - `ls -l` - List with details
+  - `pwd` - Print working directory
+  
+  ## Navigation
+  - `cd /` - Go to root
+  - `cd ~` - Go to home
+  - `cd ..` - Go up one level
+  - `cd -` - Go to previous directory
+  
+  ## Create & Delete
+  - `mkdir <dirname>` - Create directory
+  - `mkdir -p <parent/child>` - Create nested directories
+  - `touch <file>` - Create empty file
+  - `rm <file>` - Remove file
+  - `rm -r <dir>` - Remove directory
+  - `rm -rf <dir>` - Force remove directory
+  
+  ## Copy & Move
+  - `cp <source> <dest>` - Copy file
+  - `cp -r <source> <dest>` - Copy directory
+  - `mv <source> <dest>` - Move/rename
+  
+  ## View Files
+  - `cat <file>` - Display file contents
+  - `less <file>` - Page through file
+  - `head <file>` - First 10 lines
+  - `tail <file>` - Last 10 lines
+  - `tail -f <file>` - Follow file updates
+  - `nano <file>` - Edit with nano
+  - `vim <file>` - Edit with vim
+  
+  ## Find & Search
+  - `find / -name "*.txt" 2>/dev/null` - Find files by name
+  - `locate <filename>` - Quick find (uses database)
+  - `updatedb` - Update locate database
+  - `grep "string" <file>` - Search in file
+  
+  ## Permissions & Ownership
+  - `chmod +x <file>` - Make executable
+  - `chmod 755 <file>` - Set permissions
+  - `chown user:group <file>` - Change owner
+  - `chown -R user:group <dir>` - Change owner recursively
+  - `ln -s <target> <link>` - Create symlink
+  - `ln <target> <link>` - Create hard link
+  
+  # PROCESS MANAGEMENT
+  
+  - `ps aux` - All processes
+  - `ps -ef` - Full process list
+  - `top` - Process monitor
+  - `htop` - Interactive process monitor
+  - `kill <PID>` - Terminate process
+  - `kill -9 <PID>` - Force kill
+  - `pkill <name>` - Kill by name
+  - `pgrep <name>` - Find PID by name
+  - `nice -n 10 <command>` - Run with priority
+  - `renice 10 <PID>` - Change priority
+  - `jobs` - Background jobs
+  - `bg` - Resume in background
+  - `fg` - Bring to foreground
+  
+  # USER & PERMISSIONS
+  
+  - `sudo -i` - Root shell
+  - `su -` - Switch to root
+  - `passwd` - Change password
+  - `useradd <username>` - Add user
+  - `userdel <username>` - Delete user
+  - `groupadd <group>` - Add group
+  - `usermod -aG wheel <user>` - Add to group
+  - `id <user>` - User info
+  
+  # NETWORKING
+  
+  - `ip addr` - IP addresses
+  - `ip link` - Network interfaces
+  - `ip route` - Routing table
+  - `ping google.com` - Test connectivity
+  - `ping -c 4 8.8.8.8` - Ping 4 times
+  - `curl -I https://archlinux.org` - HTTP headers
+  - `wget https://example.com/file` - Download file
+  - `ss -tuln` - Open ports
+  - `netstat -tuln` - Network statistics
+  - `nmcli device status` - NetworkManager devices
+  - `nmcli connection show` - NetworkManager connections
+  - `iwctl` - WiFi control
+  - `rfkill list` - RF kill status
+  
+  # DISK & FILESYSTEM
+  
+  - `mount /dev/sdX /mnt` - Mount partition
+  - `umount /mnt` - Unmount
+  - `lsblk -f` - Block devices with filesystem
+  - `blkid` - Block device IDs
+  
+  # BOOT & KERNEL
+  
+  - `systemctl reboot` - Reboot
+  - `systemctl poweroff` - Shutdown
+  - `journalctl -b` - Current boot logs
+  - `journalctl --vacuum-time=2weeks` - Clean old logs
+  - `sudo pacman -S linux linux-headers` - Install kernel
+  - `sudo pacman -S linux-lts linux-lts-headers` - Install LTS kernel
+  
+  # SYSTEM SERVICES
+  
+  - `systemctl status <service>` - Service status
+  - `systemctl start <service>` - Start service
+  - `systemctl stop <service>` - Stop service
+  - `systemctl restart <service>` - Restart service
+  - `systemctl enable <service>` - Enable at boot
+  - `systemctl disable <service>` - Disable at boot
+  - `systemctl list-unit-files --type=service` - List all services
+  - `systemctl daemon-reload` - Reload systemd
+  
+  # MAINTENANCE
+  
+  - `sudo pacman -Syu --ignore <package>` - Update ignoring package
+  - `sudo pacman -S --overwrite /path/to/file` - Overwrite file
+  - `sudo pacman -Dk` - Check database
+  - `paccache -r` - Clean package cache
+  - `paccache -rk1` - Keep 1 version
+  - `checkupdates` - List pending updates
+  - `sudo journalctl -p 3 -xb` - Error logs
+  - `sudo rm -rf /var/cache/pacman/pkg/*` - Clear cache
+  - `sudo pacman -Syy` - Refresh mirrors
+  - `sudo pacman -S archlinux-keyring && sudo pacman -Syu` - Update keyring
+  
+  # TEXT PROCESSING
+  
+  - `sed -i 's/old/new/g' <file>` - Replace text
+  - `awk '{print $1}' <file>` - Print first column
+  - `sort <file>` - Sort lines
+  - `uniq <file>` - Remove duplicates
+  - `wc -l <file>` - Count lines
+  - `diff file1 file2` - Compare files
+  - `cmp file1 file2` - Binary compare
+  - `sha256sum <file>` - SHA256 hash
+  - `md5sum <file>` - MD5 hash
+  - `base64 <file>` - Base64 encode
+  
+  # ARCHIVES
+  
+  - `tar -czf archive.tar.gz <dir>` - Create tar.gz
+  - `tar -xzf archive.tar.gz` - Extract tar.gz
+  - `zip -r archive.zip <dir>` - Create zip
+  - `unzip <file.zip>` - Extract zip
+  - `gzip <file>` - Compress with gzip
+  - `gunzip <file>` - Decompress gzip
+  
+  # ADVANCED
+  
+  - `sudo pacman -Q | wc -l` - Count installed packages
+  - `pacman -Qdtq | wc -l` - Count orphans
+  - `sudo paccache -rk0` - Keep no cache versions
+  - `sudo journalctl --vacuum-size=100M` - Limit journal size
+  - `sudo systemctl unmask <service>` - Unmask service
+  - `reflector --country India --latest 10 --sort rate --save /etc/pacman.d/mirrorlist` - Update mirrors
+  - `sudo pacman -S reflector` - Install reflector
+  - `sudo updatedb` - Update locate database
+  - `sudo pacman -Fyy` - Refresh file database
+  - `pacman -Si $(pacman -Qsq .) | grep -E 'Name|Version|Description'` - List all with descriptions
+  - `expac -s '%-30n %v' $(pacman -Qsq .)` - List packages with versions
+  - `sudo pacman -S --needed base-devel git` - Install build tools
+  - `git clone https://aur.archlinux.org/yay.git && cd yay && makepkg -si` - Install yay
+  - `makepkg -si` - Build and install from PKGBUILD
+  - `upower -e` - Power devices
+  - `acpi` - Battery info
+  - `sensors` - Temperature sensors
+  
+  # OTHER USEFUL
+  
+  - `echo "Hello Arch"` - Print text
+  - `history` - Command history
+  - `alias ll='ls -la'` - Create alias
+  - `clear` - Clear terminal
+  - `exit` - Exit shell
+  - `man pacman` - Manual page
+  - `man bash` - Bash manual
+  - `tldr pacman` - Simplified help
+  - `yes | sudo pacman -S <package>` - Auto-confirm
+  - `echo $SHELL` - Current shell
+  - `cat /etc/passwd` - User list
+  - `cat /etc/group` - Group list
+  - `env` - Environment variables
+  - `export VAR=value` - Set variable
+  - `unset VAR` - Remove variable

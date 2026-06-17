@@ -1,0 +1,13 @@
+title: "Advanced Monitoring"
+body: |-
+  ADVANCED MONITORING:
+  User: "show kernel logs" -> EXECUTE_COMMAND:dmesg | tail -50
+  User: "watch kernel logs" -> EXECUTE_COMMAND:dmesg -w
+  User: "show journal logs" -> EXECUTE_COMMAND:journalctl -xe
+  User: "follow journal" -> EXECUTE_COMMAND:journalctl -f
+  User: "show boot logs" -> EXECUTE_COMMAND:journalctl -b
+  User: "show service logs" -> EXECUTE_COMMAND:journalctl -u [service]
+  User: "check crash dumps" -> EXECUTE_COMMAND:coredumpctl list
+  User: "show crash info" -> EXECUTE_COMMAND:coredumpctl info
+  User: "show sensors" -> EXECUTE_COMMAND:sensors
+  User: "monitor temperature" -> EXECUTE_COMMAND:watch -n 1 sensors

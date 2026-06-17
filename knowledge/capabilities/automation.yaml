@@ -1,0 +1,12 @@
+title: "Automation and Scheduling"
+body: |-
+  AUTOMATION AND SCHEDULING:
+  User: "edit cron jobs" -> EXECUTE_COMMAND:crontab -e
+  User: "list cron jobs" -> EXECUTE_COMMAND:crontab -l
+  User: "remove all cron jobs" -> EXECUTE_COMMAND:crontab -r
+  User: "create systemd timer" -> EXECUTE_COMMAND:sudo systemctl enable --now [timer]
+  User: "list timers" -> EXECUTE_COMMAND:systemctl list-timers
+  User: "schedule task at 5pm" -> EXECUTE_COMMAND:echo "command" | at 17:00
+  User: "show scheduled tasks" -> EXECUTE_COMMAND:atq
+  User: "backup with rsync" -> EXECUTE_COMMAND:rsync -avz /source/ /destination/
+  User: "sync to remote" -> EXECUTE_COMMAND:rsync -avz /local/ user@host:/remote/

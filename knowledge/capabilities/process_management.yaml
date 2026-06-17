@@ -1,0 +1,10 @@
+title: "Process Management"
+body: |-
+  PROCESS MANAGEMENT:
+  User: "run with low priority" -> EXECUTE_COMMAND:nice -n 10 command
+  User: "change process priority" -> EXECUTE_COMMAND:renice -n 5 -p [PID]
+  User: "trace system calls" -> EXECUTE_COMMAND:strace -p [PID]
+  User: "trace command" -> EXECUTE_COMMAND:strace command
+  User: "monitor disk I/O" -> EXECUTE_COMMAND:sudo iotop
+  User: "show I/O stats" -> EXECUTE_COMMAND:iostat
+  User: "monitor process I/O" -> EXECUTE_COMMAND:sudo iotop -p [PID]

@@ -20,149 +20,28 @@ class CommandHandler:
         self.process_detector = ProcessDetector()
     
     def smart_execute(self, user_input: str, system_context: Dict) -> Optional[str]:
-        """Handle common queries without AI inference"""
+        """Handle only quick, non-command replies.
+
+        All actionable requests should be handled by the LLM (using the RAG knowledge base)
+        which must respond with EXECUTE_COMMAND:[command]. This method should not keyword-route
+        large command lists.
+        """
+
         lower_input = user_input.lower().strip()
-        
-        # Time/Date queries
-        time_keywords = ['what time', 'what is the time', 'tell me the time', 'current time', 
-                        'what\'s the time', 'time is it', 'show time']
+
+        # Time queries
+        time_keywords = [
+            'what time', 'what is the time', 'tell me the time', 'current time',
+            "what's the time", 'time is it', 'show time'
+        ]
         if any(keyword in lower_input for keyword in time_keywords):
             return f"The current time is {system_context['current_time']}, sir."
-        
-        # System update commands
-        if any(phrase in lower_input for phrase in ['update system', 'update arch', 'system update', 
-                                                      'upgrade system', 'pacman -syu', 'pacman update']):
-            return None  # Let AI handle to generate proper command
-        
-        # Open application
-        if lower_input.startswith('open '):
-            return self._handle_open_command(lower_input)
-        
-        # Close/Kill application
-        if lower_input.startswith('close ') or lower_input.startswith('kill '):
-            return self._handle_close_command(lower_input)
-        
-        # Launch application
-        if lower_input.startswith('launch ') or lower_input.startswith('run '):
-            return self._handle_launch_command(lower_input)
-        
-        # News queries - let AI handle with search context
-        news_keywords = ['latest news', 'indian news', 'world news', 'breaking news', 'news today', 'current news']
-        if any(keyword in lower_input for keyword in news_keywords):
-            return None  # Let AI handle with search context
-        
-        # Weather queries - let AI handle with weather context
-        weather_keywords = ['weather', 'temperature', 'climate', 'forecast', 'rain', 'sunny', 'cloudy']
-        if any(keyword in lower_input for keyword in weather_keywords):
-            return None  # Let AI handle with weather context
-        
+
         # Quick system stats
         if lower_input in ['stats', 'quick status', 'system']:
             return f"System Status: CPU {system_context['cpu_usage']}, RAM {system_context['ram_usage']}, {system_context['gpu_info']}"
-        
-        # System control commands
-        system_commands = {
-            'reboot': 'sudo reboot',
-            'restart': 'sudo reboot',
-            'shutdown': 'sudo shutdown -h now',
-            'shutdown now': 'sudo shutdown -h now',
-            'poweroff': 'sudo poweroff',
-            'halt': 'sudo halt',
-            'suspend': 'sudo systemctl suspend',
-            'hibernate': 'sudo systemctl hibernate',
-            'lock': 'gnome-screensaver-command -l || xlock',
-            'logout': 'gnome-session-quit --logout',
-            'update system': 'sudo pacman -Syu',
-            'update': 'sudo pacman -Syu',
-            'upgrade': 'sudo pacman -Syu'
-        }
-        
-        if lower_input in system_commands:
-            command = system_commands[lower_input]
-            return f"EXECUTE_COMMAND:{command}"
-        
-        # File operations
-        if lower_input.startswith('create file ') or lower_input.startswith('make file '):
-            filename = lower_input.replace('create file ', '').replace('make file ', '').strip()
-            return f"EXECUTE_COMMAND:touch {filename}"
-        
-        if lower_input.startswith('delete file ') or lower_input.startswith('remove file '):
-            filename = lower_input.replace('delete file ', '').replace('remove file ', '').strip()
-            return f"EXECUTE_COMMAND:rm {filename}"
-        
-        if lower_input.startswith('list files') or lower_input.startswith('show files'):
-            return f"EXECUTE_COMMAND:ls -la"
-        
-        if lower_input.startswith('show directory') or lower_input.startswith('current directory'):
-            return f"EXECUTE_COMMAND:pwd && ls -la"
-        
-        # Package management
-        if lower_input.startswith('install '):
-            package = lower_input.replace('install ', '').strip()
-            return f"EXECUTE_COMMAND:sudo pacman -S {package}"
-        
-        if lower_input.startswith('reinstall ') or lower_input.startswith('re-install ') or lower_input.startswith('re install ') or 'please reinstall' in lower_input:
-            package = lower_input.replace('reinstall ', '').replace('re-install ', '').replace('re install ', '').replace('please reinstall ', '').replace(' in this system', '').replace(' on this system', '').strip()
-            return f"EXECUTE_COMMAND:sudo pacman -S {package}"
-        
-        if lower_input.startswith('uninstall ') or lower_input.startswith('remove package '):
-            package = lower_input.replace('uninstall ', '').replace('remove package ', '').strip()
-            return f"EXECUTE_COMMAND:sudo pacman -R {package}"
-        
-        if lower_input.startswith('search package '):
-            package = lower_input.replace('search package ', '').strip()
-            return f"EXECUTE_COMMAND:pacman -Ss {package}"
-        
-        # Process management
-        if lower_input.startswith('kill process ') or lower_input.startswith('stop process '):
-            process = lower_input.replace('kill process ', '').replace('stop process ', '').strip()
-            return f"EXECUTE_COMMAND:killall {process}"
-        
-        if lower_input.startswith('find process ') or lower_input.startswith('search process '):
-            process = lower_input.replace('find process ', '').replace('search process ', '').strip()
-            # Use smart process detector for better results
-            matches = self.process_detector.find_process_by_name(process)
-            if matches:
-                result = f"Found {len(matches)} processes for '{process}':\n"
-                for match in matches:
-                    result += f"  • {match['name']} (PID: {match['pid']}, CPU: {match['cpu']}%, RAM: {match['mem']}%)\n"
-                return result.rstrip()
-            else:
-                return f"No processes found for '{process}'. Try 'ps aux | grep {process}' for raw search."
-        
-        # Resource monitoring commands
-        if 'how much ram' in lower_input or 'memory usage' in lower_input:
-            # Extract app name
-            for word in ['ram', 'memory', 'using', 'usage', 'by', 'is', 'much', 'how']:
-                lower_input = lower_input.replace(word, '').strip()
-            app = lower_input.strip()
-            if app:
-                return f"EXECUTE_COMMAND:ps aux | grep -i {app} | grep -v grep | awk '{{sum+=$6}} END {{printf \"%.1f MB\\n\", sum/1024}}'"
-        
-        if 'how much cpu' in lower_input or 'cpu usage' in lower_input:
-            # Extract app name
-            for word in ['cpu', 'usage', 'using', 'by', 'is', 'much', 'how']:
-                lower_input = lower_input.replace(word, '').strip()
-            app = lower_input.strip()
-            if app:
-                return f"EXECUTE_COMMAND:ps aux | grep -i {app} | grep -v grep | awk '{{sum+=$3}} END {{print sum \"%\"}}'"
-        
-        if 'disk space' in lower_input and ('used by' in lower_input or 'being used by' in lower_input):
-            # Extract app name
-            parts = lower_input.split('by')
-            if len(parts) > 1:
-                app = parts[-1].strip()
-                # Common app installation paths
-                if app == 'obsidian':
-                    return f"EXECUTE_COMMAND:du -sh /opt/Obsidian ~/.config/obsidian"
-                elif app == 'firefox':
-                    return f"EXECUTE_COMMAND:du -sh ~/.mozilla/firefox"
-                elif app == 'chrome' or app == 'chromium':
-                    return f"EXECUTE_COMMAND:du -sh ~/.config/chromium ~/.cache/chromium"
-                else:
-                    return f"EXECUTE_COMMAND:du -sh /opt/{app} ~/.config/{app} 2>/dev/null || echo 'App directory not found'"
-        
-        return None  # Let AI handle
+
+        return None  # Let the LLM decide and propose commands
     
     def _handle_open_command(self, lower_input: str) -> str:
         """Handle open application command"""
@@ -254,6 +133,17 @@ class CommandHandler:
         try:
             # Check if this is a background process (ends with &)
             is_background = command.strip().endswith('&')
+
+            # If the command is a simple GUI app launch without '&', run it in background
+            # so the user can continue chatting.
+            cmd_stripped = command.strip()
+            cmd_start = cmd_stripped.split()[0] if cmd_stripped.split() else ""
+            gui_background_apps = {
+                'firefox', 'chromium', 'gedit', 'code', 'libreoffice', 'waybar'
+            }
+            has_shell_operators = any(op in cmd_stripped for op in ['|', ';', '&&', '||', '>', '<'])
+            if not is_background and cmd_start in gui_background_apps and not has_shell_operators:
+                is_background = True
             
             if is_background:
                 # Remove the & since we'll handle backgrounding properly
@@ -294,22 +184,68 @@ class CommandHandler:
                     print(f"\n\033[1;32m[Smart Pacman]\033[0m Processing package management command...")
                     return self.pacman_handler.execute_pacman_command(command)
                 else:
-                    # Run other interactive commands directly in terminal (no output capture)
+                    # Run other interactive commands with stall detection
                     print(f"\n\033[1;32m[Interactive]\033[0m Running command in terminal...")
                     print("\033[1;33m[Note]\033[0m You can interact with this command normally (enter passwords, make selections, etc.)")
-                    result = subprocess.run(command, shell=True)
                     
-                    if result.returncode == 0:
+                    import select as _select
+                    import time as _time
+                    
+                    proc = subprocess.Popen(
+                        command, shell=True,
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                        stdin=subprocess.PIPE, text=True, bufsize=1,
+                        universal_newlines=True
+                    )
+                    output_buf = ""
+                    last_output = _time.time()
+                    stall_timeout = 60
+                    
+                    while True:
+                        readable, _, _ = _select.select([proc.stdout], [], [], 1.0)
+                        if readable:
+                            ln = proc.stdout.readline()
+                            if not ln and proc.poll() is not None:
+                                break
+                            if ln:
+                                print(ln, end='')  # Show output live
+                                output_buf += ln
+                                last_output = _time.time()
+                        else:
+                            if proc.poll() is not None:
+                                break
+                            if _time.time() - last_output >= stall_timeout:
+                                print(f"\n\033[1;31m[WavesAI]\033[0m ➜ Command stalled for {stall_timeout}s with no output. Terminating...")
+                                proc.terminate()
+                                try:
+                                    proc.wait(timeout=5)
+                                except subprocess.TimeoutExpired:
+                                    proc.kill()
+                                    proc.wait()
+                                return {
+                                    "success": False,
+                                    "output": output_buf,
+                                    "error": f"Command stalled for {stall_timeout}s with no output",
+                                    "error_analysis": {
+                                        "summary": f"Command stalled — no output for {stall_timeout} seconds",
+                                        "original_error": output_buf[-500:] if output_buf else "No output received",
+                                        "solution": "The command may be waiting for input or blocked. Try running it manually.",
+                                        "category": "stall_timeout"
+                                    }
+                                }
+                    
+                    proc.wait()
+                    if proc.returncode == 0:
                         return {
                             "success": True,
-                            "output": "Command completed successfully",
+                            "output": output_buf if output_buf else "Command completed successfully",
                             "error": ""
                         }
                     else:
                         return {
                             "success": False,
-                            "output": "",
-                            "error": f"Command exited with code {result.returncode}"
+                            "output": output_buf,
+                            "error": f"Command exited with code {proc.returncode}"
                         }
             else:
                 # Non-interactive commands - capture output
