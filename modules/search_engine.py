@@ -98,87 +98,85 @@ class SearchEngine:
         except Exception as e:
             return f"Wikipedia search failed: {str(e)}"
     
-    def search_news(self, query: str = "latest news", region: str = "world") -> str:
-        """Simple news search using web search"""
-        try:
-            # Simple news query construction
-            if region.lower() == "world":
-                news_query = f"latest world news today"
-            else:
-                news_query = f"latest {region} news today"
-            
-            # Just do a simple web search
-            return self.search_web(news_query)
-            
-        except Exception as e:
-            return f"Unable to fetch news at the moment. Please try again later."
-    
-    
     def search_web(self, query: str) -> str:
-        """Enhanced web search using DuckDuckGo's full potential"""
+        """Search the web for any query. Tries multiple strategies in order:
+        1. DuckDuckGo Instant Answer API (best for factual/Wikipedia topics)
+        2. DuckDuckGo HTML scraping (works for current events, people, prices)
+        3. Google News RSS (fallback for news queries)
+        """
         try:
-            # Try DuckDuckGo Instant Answer API first
-            api_url = f"https://api.duckduckgo.com/?q={query}&format=json&no_html=1&skip_disambig=1&t=wavesai"
-            api_response = requests.get(api_url, timeout=self.request_timeout)
-            api_data = api_response.json()
-            
-            result_parts = []
-            
-            # Get instant answer/abstract
-            if api_data.get('AbstractText'):
-                abstract = api_data['AbstractText']
-                abstract_source = api_data.get('AbstractSource', 'Wikipedia')
-                result_parts.append(f"**Information:**\n{abstract}\n*Source: {abstract_source}*")
-            
-            # Get definition if available
-            if api_data.get('Definition'):
-                result_parts.append(f"**Definition:** {api_data['Definition']}")
-            
-            # Get answer (for direct questions)
-            if api_data.get('Answer'):
-                result_parts.append(f"**Answer:** {api_data['Answer']}")
-            
-            # Get related topics
-            if api_data.get('RelatedTopics'):
-                related_info = []
-                for topic in api_data['RelatedTopics'][:5]:
-                    if isinstance(topic, dict) and 'Text' in topic:
-                        related_info.append(f"• {topic['Text']}")
-                if related_info:
-                    result_parts.append("**Related Information:**\n" + '\n'.join(related_info))
-            
-            # If we have good results from API, return them
-            if result_parts:
-                return "\n\n".join(result_parts)
-            
-            # If no API results, provide helpful fallback
-            return self.search_web_fallback(query)
-            
+            # ── Strategy 1: DuckDuckGo Instant Answer API ────────────────
+            api_url = (f"https://api.duckduckgo.com/?q={requests.utils.quote(query)}"
+                       f"&format=json&no_html=1&skip_disambig=1&t=wavesai")
+            try:
+                api_response = requests.get(api_url, timeout=self.request_timeout,
+                                            headers={'User-Agent': self.user_agent})
+                api_data = api_response.json()
+                result_parts = []
+                if api_data.get('AbstractText') and len(api_data['AbstractText']) > 80:
+                    src = api_data.get('AbstractSource', 'Wikipedia')
+                    result_parts.append(f"{api_data['AbstractText']}\n(Source: {src})")
+                if api_data.get('Answer'):
+                    result_parts.append(f"Answer: {api_data['Answer']}")
+                if api_data.get('Definition'):
+                    result_parts.append(f"Definition: {api_data['Definition']}")
+                if result_parts:
+                    return "\n\n".join(result_parts)
+            except Exception:
+                pass
+
+            # ── Strategy 2: DuckDuckGo HTML scraping ─────────────────────
+            try:
+                search_url = f"https://html.duckduckgo.com/html/?q={requests.utils.quote(query)}"
+                headers = {
+                    'User-Agent': ('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
+                                   '(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'),
+                    'Accept-Language': 'en-US,en;q=0.9',
+                    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                }
+                resp = requests.get(search_url, headers=headers, timeout=10)
+                if resp.status_code == 200:
+                    soup = BeautifulSoup(resp.text, 'html.parser')
+                    results = []
+                    # DuckDuckGo HTML result structure
+                    for result in soup.select('.result, .web-result')[:6]:
+                        title_tag = result.select_one('.result__a, a.result__url')
+                        snippet_tag = result.select_one('.result__snippet, .result__desc')
+                        title = title_tag.get_text(strip=True) if title_tag else ''
+                        snippet = snippet_tag.get_text(strip=True) if snippet_tag else ''
+                        if title and len(title) > 3:
+                            results.append(f"• {title}" + (f"\n  {snippet}" if snippet else ""))
+                    if results:
+                        return f"Search results for '{query}':\n\n" + "\n\n".join(results)
+            except Exception:
+                pass
+
+            # ── Strategy 3: Google News RSS (for news/current-events queries) ─
+            try:
+                rss_url = (f"https://news.google.com/rss/search?"
+                           f"q={requests.utils.quote(query)}&hl=en&gl=US&ceid=US:en")
+                rss_resp = requests.get(rss_url, headers={'User-Agent': self.browser_agent},
+                                        timeout=self.request_timeout)
+                if rss_resp.status_code == 200:
+                    root = ET.fromstring(rss_resp.content)
+                    items = root.findall('.//item')[:5]
+                    if items:
+                        lines = []
+                        for item in items:
+                            t = item.find('title')
+                            if t is not None and t.text:
+                                clean = re.sub(r'\s*-\s*[^-]+$', '', t.text.strip())
+                                lines.append(f"• {clean}")
+                        if lines:
+                            return f"Latest results for '{query}':\n" + "\n".join(lines)
+            except Exception:
+                pass
+
+            return (f"I was unable to find current web results for '{query}', sir. "
+                    f"You can search directly in your browser: EXECUTE_COMMAND:firefox &")
+
         except Exception as e:
-            return f"Search failed: {str(e)}"
-    
-    def search_web_fallback(self, query: str) -> str:
-        """Provide helpful fallback when web search fails"""
-        # For news queries, provide simple response
-        if any(keyword in query.lower() for keyword in ['news', 'latest', 'breaking', 'current']):
-            return "Unable to fetch live news at the moment. Please visit news websites like BBC, Reuters, or CNN for the latest updates."
-        
-        # For other queries, provide helpful alternatives
-        return f"""**Web Search Information**
-
-I'm currently unable to fetch live web results due to technical limitations.
-
-**Suggested alternatives for '{query}':**
-• Use your browser: `open firefox` then search for "{query}"
-• Try Wikipedia search for factual information
-• Use specific commands like `weather` for weather info
-• Ask me to open relevant websites
-
-**Quick commands:**
-• `open firefox` - Open web browser
-• `weather [location]` - Get weather info
-
-Would you like me to help you with any of these alternatives?"""
+            return f"Search error: {e}"
     
     def _get_cache_key(self, prefix: str, query: str) -> str:
         """Generate cache key"""
@@ -357,40 +355,14 @@ Would you like me to help you with any of these alternatives?"""
             if enhanced_results and "Unable to fetch" not in enhanced_results:
                 return enhanced_results
             
-            # Fallback to direct scraping if enhanced fails
-            news_results = []
-            
-            # Determine news source based on region
-            if region.lower() in ["india", "indian"]:
-                # Fetch from Indian news sources
-                news_results.extend(self._fetch_ndtv_news())
-                news_results.extend(self._fetch_times_of_india_news())
-            elif region.lower() in ["world", "global", "international"]:
-                # Fetch from international sources
-                news_results.extend(self._fetch_bbc_news())
-                news_results.extend(self._fetch_reuters_news())
-            else:
-                # Default to web search for specific topics
-                return self.search_web(f"latest {region} news today")
-            
-            if news_results:
-                # Format news articles - LIMIT to 7 to fit context window
-                formatted_news = f"**Latest {region.title()} News** (as of {datetime.now().strftime('%B %d, %Y')})\n\n"
-                
-                # Only include top 7 articles to avoid context overflow
-                for i, article in enumerate(news_results[:7], 1):
-                    formatted_news += f"{i}. **{article['title']}**\n"
-                    if article.get('description'):
-                        # Limit description to 150 chars
-                        desc = article['description'][:150]
-                        formatted_news += f"   {desc}...\n" if len(article['description']) > 150 else f"   {desc}\n"
-                    if article.get('source'):
-                        formatted_news += f"   *Source: {article['source']}*\n"
-                    formatted_news += "\n"
-                
-                return formatted_news
-            else:
-                return "Unable to fetch news at the moment. Please try again later or visit news websites directly."
+            # Fallback to direct scraping if enhanced fails.
+            # NOTE: this used to call self._fetch_ndtv_news() / _fetch_times_of_india_news() /
+            # _fetch_bbc_news() / _fetch_reuters_news() — none of those methods exist anywhere
+            # in this class, so India/world news silently produced "News fetch error:
+            # 'SearchEngine' object has no attribute '_fetch_ndtv_news'" instead of real
+            # results whenever get_enhanced_news() failed. Using the same search_web
+            # fallback as every other region is simpler and actually works.
+            return self.search_web(f"latest {region} news today")
                 
         except Exception as e:
             return f"News fetch error: {str(e)}. Please visit news websites for latest updates."

@@ -1,9 +1,0 @@
-title: "Tools and output formats"
-body: |-
-  COMMAND FORMAT:
-  System operations -> EXECUTE_COMMAND:[command]
-  File writing -> WRITE_TO_FILE:[path]
-  CONTENT_START
-  [content]
-  CONTENT_END
-  Extract ONLY relevant parts, ignore filler words ("for me", "please", etc.)

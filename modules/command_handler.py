@@ -15,10 +15,35 @@ from .error_analyzer import get_error_analyzer
 class CommandHandler:
     """Handles command parsing and execution"""
     
+    # Defined once, used by both is_quick_query() and smart_execute() so the
+    # keyword lists can't drift apart between the cheap check and the real one.
+    _TIME_KEYWORDS = [
+        'what time', 'what is the time', 'tell me the time', 'current time',
+        "what's the time", 'time is it', 'show time'
+    ]
+    _STATS_PHRASES = ['stats', 'quick status', 'system']
+
     def __init__(self):
         self.pacman_handler = PacmanHandler()
         self.process_detector = ProcessDetector()
-    
+        self.timeout = 30  # seconds — was missing, caused every execute_command to crash
+
+    def is_quick_query(self, user_input: str) -> bool:
+        """Cheap pre-check (pure string matching, no psutil/system calls) so
+        callers can decide whether it's even worth fetching system context at
+        all before calling smart_execute(). get_system_context() blocks for a
+        full second (psutil.cpu_percent(interval=1)) — paying that cost on
+        every single utterance just to check "is this a time query" would add
+        up to 2s of dead latency per turn (once here, once again inside
+        generate_response's own system-status fetch) for the ~95%+ of
+        requests that aren't time/stats queries at all."""
+        lower_input = user_input.lower().strip()
+        if any(keyword in lower_input for keyword in self._TIME_KEYWORDS):
+            return True
+        if lower_input in self._STATS_PHRASES:
+            return True
+        return False
+
     def smart_execute(self, user_input: str, system_context: Dict) -> Optional[str]:
         """Handle only quick, non-command replies.
 
@@ -30,15 +55,11 @@ class CommandHandler:
         lower_input = user_input.lower().strip()
 
         # Time queries
-        time_keywords = [
-            'what time', 'what is the time', 'tell me the time', 'current time',
-            "what's the time", 'time is it', 'show time'
-        ]
-        if any(keyword in lower_input for keyword in time_keywords):
+        if any(keyword in lower_input for keyword in self._TIME_KEYWORDS):
             return f"The current time is {system_context['current_time']}, sir."
 
         # Quick system stats
-        if lower_input in ['stats', 'quick status', 'system']:
+        if lower_input in self._STATS_PHRASES:
             return f"System Status: CPU {system_context['cpu_usage']}, RAM {system_context['ram_usage']}, {system_context['gpu_info']}"
 
         return None  # Let the LLM decide and propose commands
@@ -131,159 +152,73 @@ class CommandHandler:
                 return {"success": False, "error": "Dangerous command blocked for safety"}
         
         try:
-            # Check if this is a background process (ends with &)
-            is_background = command.strip().endswith('&')
+            # ── Pacman write operations → PacmanHandler ─────────────────
+            # should_handle_command() returns True ONLY for write ops
+            # (-S, -Syu, -R, -U). Read-only ops (-Ss, -Si, -Q*, -F*)
+            # return False and fall through to the normal path below.
+            if 'pacman' in command and self.pacman_handler.should_handle_command(command):
+                return self.pacman_handler.execute_pacman_command(command)
 
-            # If the command is a simple GUI app launch without '&', run it in background
-            # so the user can continue chatting.
-            cmd_stripped = command.strip()
-            cmd_start = cmd_stripped.split()[0] if cmd_stripped.split() else ""
-            gui_background_apps = {
-                'firefox', 'chromium', 'gedit', 'code', 'libreoffice', 'waybar'
-            }
-            has_shell_operators = any(op in cmd_stripped for op in ['|', ';', '&&', '||', '>', '<'])
-            if not is_background and cmd_start in gui_background_apps and not has_shell_operators:
-                is_background = True
-            
+            # ── Background processes (trailing &) ────────────────────────
+            is_background = command.strip().endswith('&')
             if is_background:
-                # Remove the & since we'll handle backgrounding properly
-                command = command.strip().rstrip('&').strip()
-                
-                # Use setsid for complete detachment (most reliable method)
-                full_command = f"setsid {command} >/dev/null 2>&1 </dev/null &"
+                command_to_run = command.strip().rstrip('&').strip()
                 process = subprocess.Popen(
-                    full_command,
-                    shell=True,
-                    start_new_session=True
+                    command_to_run, shell=True,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL, start_new_session=True
                 )
-                
                 return {
                     "success": True,
-                    "output": f"Process started in background",
+                    "output": "Process started in background",
+                    "pid": process.pid,
                     "error": ""
                 }
-            
-            # For foreground commands
-            if sudo and not command.startswith('sudo'):
-                command = f"sudo {command}"
-            
-            # Check if this is an interactive command that needs user input
-            interactive_commands = [
-                'sudo pacman -Syu', 'sudo pacman -S', 'pacman -Syu', 'pacman -S',
-                'sudo apt update', 'sudo apt upgrade', 'sudo apt install',
-                'nano', 'vim', 'vi', 'emacs', 'htop', 'top', 'less', 'more',
-                'sudo systemctl', 'systemctl', 'ssh', 'scp', 'rsync',
-                'git commit', 'git rebase', 'git merge'
-            ]
-            
-            is_interactive = any(cmd in command for cmd in interactive_commands)
-            
-            if is_interactive:
-                # Check if this is a pacman command that needs special handling
-                if self.pacman_handler.should_handle_command(command):
-                    print(f"\n\033[1;32m[Smart Pacman]\033[0m Processing package management command...")
-                    return self.pacman_handler.execute_pacman_command(command)
-                else:
-                    # Run other interactive commands with stall detection
-                    print(f"\n\033[1;32m[Interactive]\033[0m Running command in terminal...")
-                    print("\033[1;33m[Note]\033[0m You can interact with this command normally (enter passwords, make selections, etc.)")
-                    
-                    import select as _select
-                    import time as _time
-                    
-                    proc = subprocess.Popen(
-                        command, shell=True,
-                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                        stdin=subprocess.PIPE, text=True, bufsize=1,
-                        universal_newlines=True
-                    )
-                    output_buf = ""
-                    last_output = _time.time()
-                    stall_timeout = 60
-                    
-                    while True:
-                        readable, _, _ = _select.select([proc.stdout], [], [], 1.0)
-                        if readable:
-                            ln = proc.stdout.readline()
-                            if not ln and proc.poll() is not None:
-                                break
-                            if ln:
-                                print(ln, end='')  # Show output live
-                                output_buf += ln
-                                last_output = _time.time()
-                        else:
-                            if proc.poll() is not None:
-                                break
-                            if _time.time() - last_output >= stall_timeout:
-                                print(f"\n\033[1;31m[WavesAI]\033[0m ➜ Command stalled for {stall_timeout}s with no output. Terminating...")
-                                proc.terminate()
-                                try:
-                                    proc.wait(timeout=5)
-                                except subprocess.TimeoutExpired:
-                                    proc.kill()
-                                    proc.wait()
-                                return {
-                                    "success": False,
-                                    "output": output_buf,
-                                    "error": f"Command stalled for {stall_timeout}s with no output",
-                                    "error_analysis": {
-                                        "summary": f"Command stalled — no output for {stall_timeout} seconds",
-                                        "original_error": output_buf[-500:] if output_buf else "No output received",
-                                        "solution": "The command may be waiting for input or blocked. Try running it manually.",
-                                        "category": "stall_timeout"
-                                    }
-                                }
-                    
-                    proc.wait()
-                    if proc.returncode == 0:
-                        return {
-                            "success": True,
-                            "output": output_buf if output_buf else "Command completed successfully",
-                            "error": ""
-                        }
-                    else:
-                        return {
-                            "success": False,
-                            "output": output_buf,
-                            "error": f"Command exited with code {proc.returncode}"
-                        }
+
+            # ── Normal command execution ──────────────────────────────────
+            result = subprocess.run(
+                command, shell=True, capture_output=True,
+                text=True, timeout=self.timeout,
+                stdin=subprocess.DEVNULL
+            )
+            output = result.stdout.strip()
+            stderr = result.stderr.strip()
+            combined = (output + ("\n" + stderr if stderr else "")).strip()
+
+            if result.returncode == 0:
+                return {
+                    "success": True,
+                    "output": combined,
+                    "error": ""
+                }
             else:
-                # Non-interactive commands - capture output
-                result = subprocess.run(
-                    command,
-                    shell=True,
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout
-                )
-                
-                if result.returncode == 0:
-                    return {
-                        "success": True,
-                        "output": result.stdout,
-                        "error": ""
-                    }
-                else:
-                    # Analyze error and provide intelligent solution
-                    error_analyzer = get_error_analyzer()
-                    error_analysis = error_analyzer.analyze_error(result.stderr, command)
-                    
-                    return {
-                        "success": False,
-                        "output": result.stdout,
-                        "error": result.stderr,
-                        "error_analysis": error_analysis
-                    }
+                # returncode != 0 but some commands use this for valid
+                # "not found" answers (e.g. pacman -Q exits 1 when pkg
+                # not installed — that's informational, not a failure).
+                # Callers decide whether to treat this as an error.
+                error_analyzer = get_error_analyzer()
+                error_analysis = error_analyzer.analyze_error(combined or stderr, command)
+                return {
+                    "success": False,
+                    "output": combined,
+                    "error": stderr or combined,
+                    "returncode": result.returncode,
+                    "error_analysis": error_analysis
+                }
+
         except subprocess.TimeoutExpired:
             return {
                 "success": False,
-                "error": "Command timed out (may need user input)",
+                "output": "",
+                "error": f"Command timed out after {self.timeout}s",
                 "error_analysis": {
-                    "summary": "Command timeout",
-                    "solution": "The command took too long. It may require user input or be stuck.",
+                    "summary": "Command timed out",
+                    "original_error": f"Timeout after {self.timeout}s",
+                    "solution": "Try increasing timeout or breaking into smaller steps.",
                     "category": "timeout"
                 }
             }
+
         except Exception as e:
             error_analyzer = get_error_analyzer()
             error_analysis = error_analyzer.analyze_error(str(e), command)

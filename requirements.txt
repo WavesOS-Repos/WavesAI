@@ -1,15 +1,54 @@
-# Core Dependencies
-psutil
-requests
-beautifulsoup4
+# WavesAI Voice Mode Requirements
+# =================================
+# Install with: pip install -r requirements_voice.txt
+#
+# IMPORTANT: Install llama-cpp-python SEPARATELY with CUDA:
+#   CMAKE_ARGS="-DGGML_CUDA=on" pip install llama-cpp-python
+#
+# After pip installs, run the voice setup script:
+#   bash ~/.wavesai/setup_voice.sh
 
-# LLM Support
-llama-cpp-python
+# ── Core LLM (install separately — see above) ─────────────────────────────
+# llama-cpp-python   ← CUDA build required, see above
 
-# Voice Assistant (Optional - for OVOS voice mode)
-numpy
-sounddevice
-vosk
+# ── STT: Speech-to-Text ───────────────────────────────────────────────────
+faster-whisper>=1.0.3       # Whisper STT + wake word detection via CTranslate2
 
-# System Dependencies (install with pacman):
-# sudo pacman -S portaudio espeak-ng piper ffmpeg
+# ── VAD: Voice Activity Detection ─────────────────────────────────────────
+onnxruntime>=1.16.0         # Required by Silero VAD (ONNX model inference)
+# NOTE: Silero VAD model file is NOT pip-installable.
+# It must be cloned from git — see setup_voice.sh below.
+
+# ── Audio I/O ─────────────────────────────────────────────────────────────
+sounddevice>=0.4.6          # Audio capture (microphone input)
+soundfile>=0.12.1           # Audio file read/write
+numpy>=1.24.0               # Audio buffer processing
+scipy>=1.11.0               # Resampling (resample_poly)
+
+# ── TTS: Text-to-Speech ───────────────────────────────────────────────────
+piper-tts>=1.2.0            # Local TTS engine
+# NOTE: Piper voice model (bryce.onnx) must be downloaded separately.
+# See setup_voice.sh — it goes to ~/.wavesai/models/tts/bryce.onnx
+
+# ── System monitoring ─────────────────────────────────────────────────────
+psutil>=5.9.0
+
+# ── Web / search ──────────────────────────────────────────────────────────
+requests>=2.31.0
+beautifulsoup4>=4.12.0
+
+# ── Config ────────────────────────────────────────────────────────────────
+pyyaml>=6.0
+tomli>=2.0.0; python_version < "3.11"
+tomli-w>=1.0.0
+
+# ── HuggingFace (model download) ──────────────────────────────────────────
+huggingface-hub>=0.19.0
+
+# ── Optional: vosk (fallback wake word, not required) ─────────────────────
+# vosk>=0.3.45
+
+# ── System packages (install via pacman, NOT pip) ─────────────────────────
+# sudo pacman -S python python-pip git ffmpeg portaudio cuda cudnn python-yaml
+# ffmpeg is required for TTS audio pipeline (piper | ffmpeg | pulseaudio)
+# portaudio is required by sounddevice

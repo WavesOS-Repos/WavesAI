@@ -1,0 +1,50 @@
+# WavesAI Permanent Memory
+# ========================
+# This file is read on every turn and injected into the AI's context.
+# Edit it directly — changes take effect immediately without restarting.
+# The AI can also write to this file when you ask it to remember something.
+# Remove a line to make the AI forget it permanently.
+
+[user]
+# Your name — the AI will use this to address you
+# name = "Your Name"
+
+# How the AI addresses you (default: "sir")
+# preferred_address = "sir"
+
+# Your city — used for weather and location-aware responses
+# location = "Your City, Country"
+
+# Your timezone (IANA format)
+# timezone = "Asia/Kolkata"
+
+[aliases]
+# App name aliases — enforced at the Python level, not just a hint to the AI
+# When you say the key, the AI will run the value instead.
+# Syntax: "what you say" = "what actually runs"
+#
+# "discord" = "vesktop"
+# "text editor" = "gedit"
+# "terminal" = "kitty"
+# "browser" = "firefox"
+# "music" = "spotify"
+# "files" = "nautilus"
+
+[preferences]
+# Key-value preferences injected into every prompt
+# The AI reads these and follows them in its suggestions
+#
+# theme = "dark"
+# terminal = "kitty"
+# shell = "zsh"
+# editor = "neovim"
+# compositor = "hyprland"
+
+[facts]
+# Free-form facts the AI should always know about you
+# Add items as quoted strings in the list
+items = [
+  # "I am a software developer",
+  # "I use Arch Linux",
+  # "I prefer concise answers",
+]
